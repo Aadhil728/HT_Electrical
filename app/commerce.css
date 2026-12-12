@@ -730,3 +730,15 @@ h1,h2,h3{font-weight:600;letter-spacing:.01em}
 .sr-empty{display:grid;justify-items:center;gap:4px;padding:22px 12px;text-align:center;color:var(--muted);font-size:12.5px}
 .sr-empty b{color:var(--ink);font-size:13.5px}
 @media(max-width:900px){.search-panel{position:fixed;top:112px;left:10px;right:10px}.sr-price{font-size:12px}}
+
+/* ---------- Phones: stop iOS zooming into fields, and keep forms inside the screen ----------
+   iOS Safari zooms the page whenever a field with text smaller than 16px is focused. */
+@media (hover:none) and (pointer:coarse){
+  input,select,textarea,.MuiInputBase-input,.MuiSelect-select{font-size:16px!important}
+}
+.checkout-page>*,.cart-page>*,.checkout-page form,.form-grid>*{min-width:0}
+.checkout-page fieldset{min-width:0;max-width:100%}
+.form-grid input,.form-grid select,.form-grid textarea{width:100%;max-width:100%}
+.header-main>*{min-width:0}
+.site-search input{min-width:0;width:100%}
+@media(max-width:640px){html,body{max-width:100%;overflow-x:clip}}
