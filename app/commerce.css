@@ -691,3 +691,20 @@ h1,h2,h3{font-weight:600;letter-spacing:.01em}
 .store-nav .all-products:hover svg,.store-nav .all-products:focus-visible svg{color:#fff}
 .store-nav a:not(.all-products){border-radius:8px;transition:background .15s,color .15s}
 .store-nav a:not(.all-products):hover{background:#fdecee;color:var(--red)}
+
+/* ---------- Hover showcase on product cards with several photos ---------- */
+.commerce-image.has-gallery img.card-slide{opacity:0;transform:scale(1.02);transition:opacity .55s ease,transform 1.4s cubic-bezier(.2,.7,.2,1)}
+.commerce-image.has-gallery img.card-slide:first-of-type{opacity:1}
+.commerce-image.has-gallery img.card-slide.on{opacity:1;transform:scale(1.08);z-index:1}
+.commerce-image.has-gallery:not(:hover) img.card-slide.on{transform:scale(1)}
+.commerce-card:hover .commerce-image.has-gallery img{transform:none}
+.commerce-card:hover .commerce-image.has-gallery img.card-slide.on{transform:scale(1.08)}
+.card-dots{position:absolute;left:0;right:0;bottom:8px;display:flex;justify-content:center;gap:5px;z-index:3;opacity:0;transform:translateY(4px);transition:opacity .25s,transform .25s;pointer-events:none}
+.card-dots u{width:6px;height:6px;border-radius:99px;background:#ffffffa6;box-shadow:0 0 0 1px #0002;transition:width .3s,background .3s;text-decoration:none}
+.card-dots u.on{width:18px;background:#fff}
+.commerce-image:hover .card-dots,.commerce-image:focus-visible .card-dots{opacity:1;transform:none}
+.card-count{position:absolute;right:8px;top:8px;z-index:3;display:flex;align-items:center;gap:4px;background:#1e2227b3;color:#fff;font-size:11px;font-weight:700;padding:3px 8px;border-radius:99px;transition:opacity .25s}
+.commerce-image:hover .card-count{opacity:0}
+.commerce-image>span:not(.card-count),.commerce-image .sold-out{z-index:3}
+@media(hover:none){.card-dots{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.commerce-image.has-gallery img.card-slide{transition:opacity .2s!important;transform:none!important}}
