@@ -1,6 +1,7 @@
 import "server-only";
 import { initialProducts } from "./products";
 import type { CartLine, CustomerDetails, Order, Product, StockStatus } from "./types";
+import { statusFromQty } from "./stock";
 
 /**
  * Server-only database access (Supabase PostgREST). Uses the secret key, so it must never be imported
@@ -36,12 +37,26 @@ function rowToProduct(r: Row): Product {
     image: String(r.image ?? ""), images: (r.images as string[]) ?? [],
     variantLabel: (r.variant_label as string) || undefined, variants: (r.variants as Product["variants"]) ?? [],
     highlights: (r.highlights as string[]) ?? [],
-    description: String(r.description ?? ""), stockStatus: r.stock_status as StockStatus,
+    description: String(r.description ?? ""),
+    stockQty: typeof r.stock_qty === "number" ? r.stock_qty : null,
+    stockStatus: typeof r.stock_qty === "number" ? statusFromQty(r.stock_qty, r.stock_status as StockStatus) : (r.stock_status as StockStatus),
     featured: Boolean(r.featured), newArrival: Boolean(r.new_arrival), warranty: (r.warranty as string) || undefined,
   };
 }
 
 const str = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
+
+/** True once the stock_qty column exists (the stock migration has been run). Learned from the first read. */
+let stockColumn: boolean | null = null;
+
+function stockFields(p: Partial<Product>): Row {
+  const manual = STOCK.includes(p.stockStatus as StockStatus) ? (p.stockStatus as StockStatus) : "in_stock";
+  const q = p.stockQty;
+  const qty = q == null || Number.isNaN(Number(q)) ? null : Math.max(0, Math.min(1_000_000, Math.floor(Number(q))));
+  const fields: Row = { stock_status: qty == null ? manual : statusFromQty(qty, manual) };
+  if (stockColumn !== false) fields.stock_qty = qty;
+  return fields;
+}
 
 /** Validates and converts an admin-submitted product into a database row. */
 export function productToRow(p: Partial<Product>): Row {
@@ -55,7 +70,7 @@ export function productToRow(p: Partial<Product>): Row {
     image: images[0] ?? str(p.image, 600), images,
     variant_label: variants.length ? str(p.variantLabel, 40) || "Option" : null, variants,
     highlights: (Array.isArray(p.highlights) ? p.highlights : []).map((h) => str(h, 140)).filter(Boolean).slice(0, 8),
-    description: str(p.description, 2000), stock_status: STOCK.includes(p.stockStatus as StockStatus) ? p.stockStatus : "in_stock",
+    description: str(p.description, 2000), ...stockFields(p),
     featured: Boolean(p.featured), new_arrival: Boolean(p.newArrival), warranty: str(p.warranty, 60) || null,
     published: true, updated_at: new Date().toISOString(),
   };
@@ -67,6 +82,7 @@ export async function getProducts(opts: { fresh?: boolean } = {}): Promise<Produ
   try {
     // Storefront pages are cached for a minute (and refreshed instantly when the admin saves); orders read fresh data.
     const rows = await rest<Row[]>("products?select=*&published=eq.true&order=created_at.asc", opts.fresh ? {} : { revalidate: 60 });
+    if (rows.length) stockColumn = "stock_qty" in rows[0];
     return rows.length ? rows.map(rowToProduct) : initialProducts;
   } catch (e) {
     console.error("[db] getProducts failed, using built-in list:", e);
@@ -80,7 +96,13 @@ export async function getProduct(id: string) {
 
 export async function listAllProducts(): Promise<Product[]> {
   const rows = await rest<Row[]>("products?select=*&order=created_at.desc");
+  if (rows.length) stockColumn = "stock_qty" in rows[0];
   return rows.map(rowToProduct);
+}
+
+/** Whether the stock migration has been applied (null until products have been read). */
+export function stockReady() {
+  return stockColumn;
 }
 
 export async function upsertProduct(p: Partial<Product>) {
@@ -110,6 +132,73 @@ export async function seedProductsIfEmpty() {
   const rows = initialProducts.map((p) => productToRow(p));
   await rest("products", { method: "POST", prefer: "return=minimal", body: JSON.stringify(rows) });
   return rows.length;
+}
+
+
+/* ---------------- Stock quantities ---------------- */
+export async function setStockQty(id: string, qty: number | null) {
+  const safe = id.replace(/[^a-zA-Z0-9_:-]/g, "");
+  const [row] = await rest<Row[]>(`products?select=stock_status&id=eq.${safe}`);
+  if (!row) throw new OrderError("Product not found.");
+  const q = qty == null ? null : Math.max(0, Math.min(1_000_000, Math.floor(Number(qty))));
+  const patch: Row = { stock_qty: q, updated_at: new Date().toISOString() };
+  if (q != null) patch.stock_status = statusFromQty(q, row.stock_status as StockStatus);
+  await rest(`products?id=eq.${safe}`, { method: "PATCH", prefer: "return=minimal", body: JSON.stringify(patch) });
+}
+
+const baseOf = (id: string) => id.split(":")[0].replace(/[^a-zA-Z0-9_-]/g, "");
+
+/**
+ * Takes `by` units off a product's stock. Safe when two customers order at once: the update only succeeds if the
+ * quantity is still what we read, otherwise it re-reads and tries again. Products without a count are skipped.
+ * `allowShort` lets the quantity drop to zero instead of refusing (used when an order is reopened).
+ */
+async function takeStock(id: string, by: number, allowShort = false): Promise<{ ok: boolean; left?: number; name?: string }> {
+  if (stockColumn === false) return { ok: true };
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const [row] = await rest<Row[]>(`products?select=name,stock_qty,stock_status&id=eq.${id}`);
+    if (!row || typeof row.stock_qty !== "number") return { ok: true };
+    const have = row.stock_qty;
+    if (have < by && !allowShort) return { ok: false, left: have, name: String(row.name) };
+    const next = Math.max(0, have - by);
+    const done = await rest<Row[]>(`products?id=eq.${id}&stock_qty=eq.${have}`, { method: "PATCH", prefer: "return=representation", body: JSON.stringify({ stock_qty: next, stock_status: statusFromQty(next, row.stock_status as StockStatus), updated_at: new Date().toISOString() }) });
+    if (done.length) return { ok: true, left: next };
+  }
+  throw new Error("Stock was busy, please try again.");
+}
+
+async function giveStock(id: string, by: number) {
+  if (stockColumn === false) return;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const [row] = await rest<Row[]>(`products?select=stock_qty,stock_status&id=eq.${id}`);
+    if (!row || typeof row.stock_qty !== "number") return;
+    const next = row.stock_qty + by;
+    const done = await rest<Row[]>(`products?id=eq.${id}&stock_qty=eq.${row.stock_qty}`, { method: "PATCH", prefer: "return=representation", body: JSON.stringify({ stock_qty: next, stock_status: statusFromQty(next, row.stock_status as StockStatus), updated_at: new Date().toISOString() }) });
+    if (done.length) return;
+  }
+}
+
+/** Total units per product across an order's lines (variants of one product share its stock). */
+function unitsByProduct(lines: CartLine[]) {
+  const units = new Map<string, number>();
+  for (const l of lines) units.set(baseOf(l.product.id), (units.get(baseOf(l.product.id)) ?? 0) + l.quantity);
+  return units;
+}
+
+/** Reserves stock for every line, or none at all. Throws a customer-friendly message if something is short. */
+async function reserveStock(lines: CartLine[]) {
+  const taken: [string, number][] = [];
+  try {
+    for (const [id, by] of unitsByProduct(lines)) {
+      const r = await takeStock(id, by);
+      if (!r.ok) throw new OrderError(r.left ? `Only ${r.left} of ${r.name} left. Please lower the quantity in your cart.` : `${r.name} is now out of stock.`);
+      taken.push([id, by]);
+    }
+  } catch (e) {
+    for (const [id, by] of taken) await giveStock(id, by).catch(() => {});
+    throw e;
+  }
+  return taken;
 }
 
 /* ---------------- Orders ---------------- */
@@ -158,6 +247,7 @@ export async function createOrder(details: Partial<CustomerDetails>, items: { id
     return { product: variant ? { ...product, id: `${product.id}:${variant.id}`, name: `${product.name} (${variant.label})`, price } : product, quantity };
   });
   const subtotal = lines.reduce((s, l) => s + (l.product.price ?? 0) * l.quantity, 0);
+  const reserved = await reserveStock(lines); // throws if any item is short
 
   const now = new Date();
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(now).replace(/-/g, "");
@@ -174,9 +264,11 @@ export async function createOrder(details: Partial<CustomerDetails>, items: { id
       return { id, name, phone, district, deliveryMethod, address, notes: str(details.notes, 500), lines, subtotal, status: "new", createdAt: at, history: [{ status: "new", at }] };
     } catch (e) {
       if (attempt < 5 && String(e).includes("409")) continue;
+      for (const [pid, by] of reserved) await giveStock(pid, by).catch(() => {});
       throw e;
     }
   }
+  for (const [pid, by] of reserved) await giveStock(pid, by).catch(() => {});
   throw new Error("Could not allocate an order number.");
 }
 
@@ -191,6 +283,10 @@ export async function updateOrderStatus(id: string, status: Order["status"], rea
   const history = [...((row.history as History) ?? []).length ? (row.history as History) : [{ status: row.status as Order["status"], at: String(row.created_at) }], { status, at, ...(reason ? { note: str(reason, 200) } : {}) }];
   const patch = status === "cancelled" ? { status, history, cancelled_at: at, cancel_reason: str(reason, 200) || null } : { status, history, cancelled_at: null, cancel_reason: null };
   const [updated] = await rest<Row[]>(`orders?id=eq.${safeId}`, { method: "PATCH", prefer: "return=representation", body: JSON.stringify(patch) });
+  // Cancelling puts the items back on the shelf; reopening a cancelled order takes them off again.
+  const lines = (row.lines as CartLine[]) ?? [];
+  if (status === "cancelled" && row.status !== "cancelled") for (const [pid, by] of unitsByProduct(lines)) await giveStock(pid, by);
+  if (row.status === "cancelled" && status !== "cancelled") for (const [pid, by] of unitsByProduct(lines)) await takeStock(pid, by, true);
   return rowToOrder(updated);
 }
 

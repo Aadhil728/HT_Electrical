@@ -1,4 +1,4 @@
-import { deleteProducts, setStock, upsertProduct } from "@/lib/db";
+import { deleteProducts, setStock, setStockQty, upsertProduct } from "@/lib/db";
 import { fail, json, refreshStorefront, requireAdmin } from "@/lib/api";
 import type { Product, StockStatus } from "@/lib/types";
 
@@ -31,8 +31,9 @@ export async function PATCH(req: Request) {
   const denied = await requireAdmin();
   if (denied) return denied;
   try {
-    const { ids, stockStatus } = (await req.json()) as { ids: string[]; stockStatus: StockStatus };
-    await setStock(ids ?? [], stockStatus);
+    const body = (await req.json()) as { ids?: string[]; stockStatus?: StockStatus; id?: string; stockQty?: number | null };
+    if (body.id !== undefined && "stockQty" in body) await setStockQty(body.id, body.stockQty ?? null);
+    else await setStock(body.ids ?? [], body.stockStatus as StockStatus);
     refreshStorefront();
     return json({ ok: true });
   } catch (e) {

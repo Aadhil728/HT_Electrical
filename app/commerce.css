@@ -766,3 +766,7 @@ h1,h2,h3{font-weight:600;letter-spacing:.01em}
 .co-method button:focus-visible{outline:2px solid var(--red);outline-offset:2px}
 .submit-order{width:100%;min-height:50px;font-size:15px;font-weight:600;border-radius:10px}
 @media(max-width:640px){.co-card{padding:16px;border-radius:12px}.co-method{grid-template-columns:1fr}}
+
+/* ---------- Low-stock badge on product cards ---------- */
+.commerce-image .low-badge{position:absolute;left:8px;bottom:8px;z-index:3;font-style:normal;font-size:11px;font-weight:700;color:#8a3b00;background:#fff3dc;border:1px solid #f1d29a;padding:3px 8px;border-radius:999px}
+.commerce-image.has-gallery:hover .low-badge{opacity:0}

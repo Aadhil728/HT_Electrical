@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { CartLine, Product } from "@/lib/types";
+import { leftText } from "@/lib/stock";
 import Icon from "./Icons";
 
 const currency = new Intl.NumberFormat("en-LK", { style: "currency", currency: "LKR", maximumFractionDigits: 0 });
@@ -35,7 +36,7 @@ export default function ProductCard({ product, onAdded }: { product: Product; on
   return <article className="commerce-card">
     <Link href={`/shop/${product.id}`} className={`commerce-image${multi ? " has-gallery" : ""}`} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} onFocus={() => setHover(true)} onBlur={() => setHover(false)}>
       {(multi ? gallery : [product.image || "/brand/logo-cropped.png"]).map((src, i) => <Image key={src + i} className={multi ? `card-slide${i === idx ? " on" : ""}` : undefined} src={src} alt={i === 0 ? product.name : ""} fill sizes="(max-width: 700px) 50vw, 240px" />)}
-      {product.newArrival && <span>New</span>}{out && <em className="sold-out">Out of stock</em>}
+      {product.newArrival && <span>New</span>}{out && <em className="sold-out">Out of stock</em>}{!out && leftText(product) && <em className="low-badge">{leftText(product)}</em>}
       {multi && <><b className="card-count" aria-hidden="true"><Icon name="grid" size={12} />{gallery.length}</b><i className="card-dots" aria-hidden="true">{gallery.map((_, i) => <u key={i} className={i === idx ? "on" : ""} />)}</i></>}
     </Link>
     <div className="commerce-copy">

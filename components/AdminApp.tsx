@@ -32,6 +32,7 @@ import { categories } from "@/lib/products";
 import { openInvoice } from "@/lib/invoice";
 import Dashboard from "./admin/Dashboard";
 import ProductEditor, { stockLabel } from "./admin/ProductEditor";
+import { LOW_STOCK_AT, isTracked } from "@/lib/stock";
 
 const RED = "#c91f2d";
 const LINE = "#e5e7e9";
@@ -65,7 +66,7 @@ type Section = (typeof nav)[number][0];
 
 const blankProduct: Product = { id: "", code: "", name: "", category: "Wall lights", price: null, image: "", description: "", stockStatus: "in_stock" };
 const orderStatuses: Order["status"][] = ["new", "contacted", "confirmed", "preparing", "dispatched", "delivered", "cancelled"];
-const stockColor: Record<StockStatus, "success" | "warning" | "default" | "info"> = { in_stock: "success", low_stock: "warning", out_of_stock: "default", preorder: "info" };
+const stockColor: Record<StockStatus, "success" | "warning" | "default" | "info" | "error"> = { in_stock: "success", low_stock: "warning", out_of_stock: "error", preorder: "info" };
 const orderColor: Record<Order["status"], "default" | "primary" | "info" | "warning" | "success" | "error"> = { new: "primary", contacted: "info", confirmed: "info", preparing: "warning", dispatched: "warning", delivered: "success", cancelled: "error" };
 const lkr = (n: number) => `LKR ${n.toLocaleString("en-LK")}`;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -85,6 +86,9 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [stockOn, setStockOn] = useState(true);
+  const [stockEdit, setStockEdit] = useState<Product | null>(null);
+  const [stockValue, setStockValue] = useState("");
   const [orders, setOrders] = useState<Order[]>([]);
   const [section, setSection] = useState<Section>("Overview");
   const [navOpen, setNavOpen] = useState(false);
@@ -122,7 +126,8 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
 
   async function loadData() {
     try {
-      const d = await api<{ products: Product[]; orders: Order[] }>("/admin/api/data", "GET");
+      const d = await api<{ products: Product[]; orders: Order[]; stockReady?: boolean }>("/admin/api/data", "GET");
+      setStockOn(d.stockReady !== false);
       setProducts(d.products); setOrders(d.orders); knownOrders.current = new Set(d.orders.map((o) => o.id)); setLoadError("");
     } catch (e) { setLoadError(e instanceof Error ? e.message : "Could not load data."); } finally { setLoading(false); }
   }
@@ -130,6 +135,8 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
 
   // Live orders: check for new orders every few seconds while this tab is open, and straight away when you return to it.
   const knownOrders = useRef<Set<string> | null>(null);
+  const productsRef = useRef<Product[]>([]);
+  useEffect(() => { productsRef.current = products; }, [products]);
   useEffect(() => {
     let stopped = false;
     async function poll() {
@@ -145,7 +152,16 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
         setOrders(fresh);
         setViewOrder((v) => (v ? fresh.find((o) => o.id === v.id) ?? v : v));
         if (added.length) {
-          setNotice(added.length === 1 ? `New order ${added[0].id} from ${added[0].name}` : `${added.length} new orders received`);
+          const orderText = added.length === 1 ? `New order ${added[0].id} from ${added[0].name}` : `${added.length} new orders received`;
+          setNotice(orderText);
+          // New orders change stock: refresh the products and warn if something just ran low.
+          fetch("/admin/api/data", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d: { products: Product[] } | null) => {
+            if (!d) return;
+            const before = new Map(productsRef.current.map((p) => [p.id, p.stockStatus]));
+            const newly = d.products.filter((p) => (p.stockStatus === "low_stock" || p.stockStatus === "out_of_stock") && before.get(p.id) === "in_stock");
+            setProducts(d.products);
+            if (newly.length) setNotice(`${orderText}. Stock alert: ${newly.slice(0, 2).map((p) => `${p.name} (${p.stockStatus === "out_of_stock" ? "sold out" : `${p.stockQty} left`})`).join(", ")}${newly.length > 2 ? ` +${newly.length - 2} more` : ""}`);
+          }).catch(() => {});
           try {
             const ctx = new AudioContext(); const osc = ctx.createOscillator(); const gain = ctx.createGain();
             osc.frequency.value = 880; gain.gain.setValueAtTime(0.0001, ctx.currentTime); gain.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + 0.02); gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.5);
@@ -170,6 +186,22 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
       setEditing(null);
       setNotice(exists ? "Product updated" : "Product published to the website");
     } catch (e) { fail(e); }
+  }
+  async function saveStock() {
+    if (!stockEdit) return;
+    const qty = Math.max(0, Math.floor(Number(stockValue)));
+    if (stockValue.trim() === "" || Number.isNaN(qty)) return;
+    try {
+      await api("/admin/api/products", "PATCH", { id: stockEdit.id, stockQty: qty });
+      await loadProductsOnly();
+      setNotice(`${stockEdit.name}: ${qty} in stock`);
+      setStockEdit(null);
+    } catch (e) { fail(e); }
+  }
+  async function loadProductsOnly() {
+    const d = await api<{ products: Product[] }>("/admin/api/data", "GET");
+    setProducts(d.products);
+    return d.products;
   }
   function duplicate(p: Product) {
     setEditing({ ...p, id: "", code: `${p.code}-COPY`, name: `${p.name} (copy)` });
@@ -229,7 +261,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = products.filter((p) => (cat === "all" || p.category === cat) && (stock === "all" || p.stockStatus === stock) && (!q || `${p.name} ${p.code} ${p.category}`.toLowerCase().includes(q)));
+    const list = products.filter((p) => (cat === "all" || p.category === cat) && (stock === "all" || (stock === "alerts" ? p.stockStatus === "low_stock" || p.stockStatus === "out_of_stock" : p.stockStatus === stock)) && (!q || `${p.name} ${p.code} ${p.category}`.toLowerCase().includes(q)));
     const dir = sort.dir === "asc" ? 1 : -1;
     return [...list].sort((a, b) => {
       if (sort.key === "price") return ((a.price ?? Infinity) - (b.price ?? Infinity)) * dir || 0;
@@ -241,6 +273,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
   const filtersActive = query || cat !== "all" || stock !== "all";
   const toggleSort = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
 
+  const stockAlerts = products.filter((p) => p.stockStatus === "low_stock" || p.stockStatus === "out_of_stock").length;
   const lowStock = products.filter((p) => p.stockStatus === "low_stock" || p.stockStatus === "out_of_stock");
   const newOrders = orders.filter((o) => o.status === "new");
   useEffect(() => {
@@ -257,7 +290,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
       {nav.map(([label, Icon]) => {
         const active = section === label;
         return <Button key={label} onClick={() => go(label)} startIcon={<Icon sx={{ fontSize: 20 }} />} aria-current={active ? "page" : undefined}
-          endIcon={label === "Orders" && newOrders.length ? <Box component="span" sx={{ bgcolor: RED, color: "#fff", minWidth: 16, height: 16, px: "4px", borderRadius: "8px", fontSize: "10px !important", fontWeight: 700, lineHeight: "16px", textAlign: "center", display: "inline-block" }}>{newOrders.length}</Box> : undefined}
+          endIcon={(label === "Orders" && newOrders.length) || (label === "Products" && stockAlerts) ? <Box component="span" sx={{ bgcolor: RED, color: "#fff", minWidth: 16, height: 16, px: "4px", borderRadius: "8px", fontSize: "10px !important", fontWeight: 700, lineHeight: "16px", textAlign: "center", display: "inline-block" }}>{label === "Orders" ? newOrders.length : stockAlerts}</Box> : undefined}
           sx={{ justifyContent: "flex-start", px: 1.5, py: 1, color: active ? RED : "#4a5157", bgcolor: active ? "#fdecee" : "transparent", "&:hover": { bgcolor: active ? "#fbdfe2" : "#f4f6f7" }, "& .MuiButton-endIcon": { ml: "auto" } }}>{label}</Button>;
       })}
     </Stack>
@@ -290,6 +323,8 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
         <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1920, mx: "auto" }}>
           {loading && <Typography sx={{ color: "text.secondary", fontSize: 13, mb: 2 }}>Loading your store data…</Typography>}
           {loadError && <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={() => { setLoading(true); loadData(); }}>Retry</Button>}>{loadError}</Alert>}
+          {!stockOn && <Alert severity="warning" sx={{ mb: 2 }}>Stock counting needs a one-time database update. Open Supabase, go to SQL Editor, and run <b>supabase/migrations/0002_stock_quantity.sql</b>. Until then products keep working with the old In stock / Out of stock setting.</Alert>}
+          {stockAlerts > 0 && (section === "Overview" || section === "Products") && <Alert severity="warning" sx={{ mb: 2 }} action={section === "Products" ? (stock === "alerts" ? undefined : <Button color="inherit" size="small" onClick={() => { setStock("alerts"); setPage(0); }}>Show them</Button>) : <Button color="inherit" size="small" onClick={() => { go("Products"); setStock("alerts"); setPage(0); }}>Restock now</Button>}><b>{stockAlerts} product{stockAlerts === 1 ? " is" : "s are"} running low or sold out</b> ({LOW_STOCK_AT} or fewer left). Customers will see “Only N left”, and sold-out items cannot be ordered.</Alert>}
           {/* ---------- Overview ---------- */}
           {section === "Overview" && <Stack spacing={3}>
             <Dashboard orders={orders} products={products} go={(sec) => go(sec)} />
@@ -307,7 +342,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
                 <Divider />
                 {lowStock.length ? lowStock.slice(0, 6).map((p) => <Stack key={p.id} direction="row" spacing={1.5} sx={{ alignItems: "center",  px: 2.5, py: 1.25, borderBottom: "1px solid #f0f1f2", "&:last-child": { border: 0 } }}>
                   <Thumb src={p.image} size={38} /><Box sx={{ flex: 1, minWidth: 0 }}><Typography noWrap sx={{ fontSize: 13, fontWeight: 650 }}>{p.name}</Typography><Typography sx={{ fontSize: 11.5, color: "text.secondary" }}>{p.code}</Typography></Box>
-                  <Chip size="small" label={stockLabel[p.stockStatus]} color={stockColor[p.stockStatus]} variant="outlined" onClick={() => setEditing({ ...p })} />
+                  <Chip size="small" label={isTracked(p) && p.stockQty > 0 ? `Only ${p.stockQty} left` : stockLabel[p.stockStatus]} color={stockColor[p.stockStatus]} variant="outlined" onClick={() => (isTracked(p) ? (setStockEdit(p), setStockValue(String(p.stockQty))) : setEditing({ ...p }))} />
                 </Stack>) : <Box sx={{ p: 4, textAlign: "center" }}><CheckCircleRounded sx={{ fontSize: 36, color: "#1f7a46" }} /><Typography sx={{ fontWeight: 700, mt: 1 }}>All stocked up</Typography></Box>}
               </Card>
             </Box>
@@ -325,7 +360,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
               <TextField value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} placeholder="Search by name, code or category" sx={{ flex: 1, minWidth: 200 }}
                 slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchRounded sx={{ color: "#8a9298" }} /></InputAdornment>, endAdornment: query ? <IconButton size="small" aria-label="Clear search" onClick={() => setQuery("")}><CloseRounded fontSize="small" /></IconButton> : undefined } }} />
               <FormControl sx={{ minWidth: 180 }}><InputLabel>Category</InputLabel><Select label="Category" value={cat} onChange={(e) => { setCat(e.target.value); setPage(0); }}><MenuItem value="all">All categories</MenuItem>{categories.slice(1).map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}</Select></FormControl>
-              <FormControl sx={{ minWidth: 150 }}><InputLabel>Availability</InputLabel><Select label="Availability" value={stock} onChange={(e) => { setStock(e.target.value); setPage(0); }}><MenuItem value="all">All</MenuItem>{Object.entries(stockLabel).map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}</Select></FormControl>
+              <FormControl sx={{ minWidth: 150 }}><InputLabel>Availability</InputLabel><Select label="Availability" value={stock} onChange={(e) => { setStock(e.target.value); setPage(0); }}><MenuItem value="all">All</MenuItem><MenuItem value="alerts">Needs restocking</MenuItem>{Object.entries(stockLabel).map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}</Select></FormControl>
               {filtersActive && <Button color="inherit" onClick={() => { setQuery(""); setCat("all"); setStock("all"); setPage(0); }}>Clear</Button>}
             </Stack>
 
@@ -344,7 +379,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
                   <TableCell sortDirection={sort.key === "name" ? sort.dir : false}><TableSortLabel active={sort.key === "name"} direction={sort.dir} onClick={() => toggleSort("name")}>Product</TableSortLabel></TableCell>
                   {!compact && <TableCell sortDirection={sort.key === "category" ? sort.dir : false}><TableSortLabel active={sort.key === "category"} direction={sort.dir} onClick={() => toggleSort("category")}>Category</TableSortLabel></TableCell>}
                   <TableCell align="right" sortDirection={sort.key === "price" ? sort.dir : false}><TableSortLabel active={sort.key === "price"} direction={sort.dir} onClick={() => toggleSort("price")}>Price</TableSortLabel></TableCell>
-                  <TableCell>Availability</TableCell>
+                  <TableCell>Stock</TableCell>
                   {!compact && <TableCell>Visibility</TableCell>}
                   <TableCell align="right">Actions</TableCell>
                 </TableRow></TableHead>
@@ -354,7 +389,10 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
                     <TableCell><Stack direction="row" spacing={1.5} sx={{ alignItems: "center",  cursor: "pointer" }} onClick={() => setEditing({ ...p })}><Thumb src={p.image} /><Box sx={{ minWidth: 0 }}><Typography noWrap sx={{ fontWeight: 600, fontSize: 13, maxWidth: 280 }}>{p.name}</Typography><Typography sx={{ fontSize: 12, color: "text.secondary" }}>{p.code}</Typography></Box></Stack></TableCell>
                     {!compact && <TableCell sx={{ color: "text.secondary" }}>{p.category}</TableCell>}
                     <TableCell align="right" sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{p.price ? lkr(p.price) : <Typography component="span" sx={{ color: "text.secondary", fontSize: 12.5, fontWeight: 500 }}>Ask for price</Typography>}</TableCell>
-                    <TableCell><Chip size="small" label={stockLabel[p.stockStatus]} color={stockColor[p.stockStatus]} variant="outlined" /></TableCell>
+                    <TableCell><Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                      {isTracked(p) && <Tooltip title="Update stock"><Box component="button" type="button" onClick={() => { setStockEdit(p); setStockValue(String(p.stockQty)); }} aria-label={`Update stock for ${p.name}`} sx={{ border: "1px solid #dfe3e6", bgcolor: "#fff", borderRadius: 1.5, px: 1, minWidth: 40, height: 26, fontWeight: 700, fontSize: 13, cursor: "pointer", color: "inherit", "&:hover": { borderColor: RED } }}>{p.stockQty}</Box></Tooltip>}
+                      <Chip size="small" label={isTracked(p) && p.stockQty > 0 && p.stockQty <= LOW_STOCK_AT ? `Only ${p.stockQty} left` : stockLabel[p.stockStatus]} color={stockColor[p.stockStatus]} variant={p.stockStatus === "out_of_stock" ? "filled" : "outlined"} onClick={() => (isTracked(p) ? (setStockEdit(p), setStockValue(String(p.stockQty))) : setEditing({ ...p }))} />
+                    </Stack></TableCell>
                     {!compact && <TableCell><Stack direction="row" spacing={0.75}>{p.featured && <Chip size="small" icon={<StarRounded />} label="Featured" sx={{ bgcolor: "#fff3dc", color: "#8a5a00", "& .MuiChip-icon": { color: "#d99100" } }} />}{p.newArrival && <Chip size="small" label="New" sx={{ bgcolor: "#fdecee", color: RED }} />}{!p.featured && !p.newArrival && <Typography sx={{ fontSize: 12, color: "#9aa1a6" }}>—</Typography>}</Stack></TableCell>}
                     <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
                       <Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${p.name}`} onClick={() => setEditing({ ...p })}><EditOutlined fontSize="small" /></IconButton></Tooltip>
@@ -423,6 +461,20 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
         <DialogTitle sx={{ fontWeight: 800 }}>Delete {deleteIds && deleteIds.length > 1 ? `${deleteIds.length} products` : "this product"}?</DialogTitle>
         <DialogContent><DialogContentText>{deleteIds && deleteIds.length === 1 ? `“${products.find((p) => p.id === deleteIds[0])?.name ?? ""}” will be removed from the website.` : "These products will be removed from the website."} This cannot be undone.</DialogContentText></DialogContent>
         <DialogActions sx={{ p: 2 }}><Button color="inherit" onClick={() => setDeleteIds(null)}>Cancel</Button><Button color="error" variant="contained" onClick={confirmDelete}>Delete</Button></DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(stockEdit)} onClose={() => setStockEdit(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 800 }}>Update stock</DialogTitle>
+        <DialogContent>
+          <DialogContentText sx={{ mb: 2 }}>{stockEdit?.name} · {stockEdit?.code}. Enter the number of units you have now (for example after a delivery from your supplier).</DialogContentText>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+            <Button variant="outlined" onClick={() => setStockValue(String(Math.max(0, Number(stockValue || 0) - 1)))} aria-label="One less">−</Button>
+            <TextField autoFocus fullWidth size="small" type="number" label="Units in stock" value={stockValue} onChange={(e) => setStockValue(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") saveStock(); }} slotProps={{ htmlInput: { min: 0, step: 1, inputMode: "numeric" } }} />
+            <Button variant="outlined" onClick={() => setStockValue(String(Number(stockValue || 0) + 1))} aria-label="One more">+</Button>
+          </Stack>
+          <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>{[10, 25, 50].map((n) => <Button key={n} size="small" variant="text" onClick={() => setStockValue(String(Number(stockValue || 0) + n))}>+{n}</Button>)}</Stack>
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}><Button color="inherit" onClick={() => setStockEdit(null)}>Cancel</Button><Button variant="contained" onClick={saveStock}>Save stock</Button></DialogActions>
       </Dialog>
 
       <Dialog open={Boolean(cancelTarget)} onClose={() => setCancelTarget(null)} maxWidth="xs" fullWidth>

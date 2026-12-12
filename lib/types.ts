@@ -15,6 +15,8 @@ export type Product = {
   highlights?: string[];
   description: string;
   stockStatus: StockStatus;
+  /** Units in stock. null/undefined means the shop does not count this product and availability is set by hand. */
+  stockQty?: number | null;
   featured?: boolean;
   newArrival?: boolean;
   warranty?: string;

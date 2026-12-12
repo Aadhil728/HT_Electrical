@@ -10,6 +10,7 @@ import StarRounded from "@mui/icons-material/StarRounded";
 import DeleteOutlineRounded from "@mui/icons-material/DeleteOutlineRounded";
 import type { Product, ProductVariant, StockStatus } from "@/lib/types";
 import { categories } from "@/lib/products";
+import { LOW_STOCK_AT, statusFromQty } from "@/lib/stock";
 
 export const stockLabel: Record<StockStatus, string> = { in_stock: "In stock", low_stock: "Low stock", out_of_stock: "Out of stock", preorder: "Pre-order" };
 const stockHint: Record<StockStatus, string> = { in_stock: "Customers can add it to the cart.", low_stock: "Shown as available, flag it for restocking.", out_of_stock: "Add to cart is disabled.", preorder: "Orderable, stock arrives later." };
@@ -45,6 +46,7 @@ function EditorBody({ product, existing, onClose, onSave }: { product: Product; 
   const [submitted, setSubmitted] = useState(false);
   const [imageError, setImageError] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const [track, setTrack] = useState(typeof product.stockQty === "number");
   const isNew = !product.id;
   const dirty = JSON.stringify(draft) !== JSON.stringify({ ...product, images: product.images?.length ? product.images : product.image ? [product.image] : [], variants: product.variants ?? [] });
   const images = draft.images ?? [];
@@ -54,13 +56,14 @@ function EditorBody({ product, existing, onClose, onSave }: { product: Product; 
   const set = <K extends keyof Product>(key: K, value: Product[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
   const errors = useMemo(() => {
-    const e: Partial<Record<"name" | "code" | "price", string>> = {};
+    const e: Partial<Record<"name" | "code" | "price" | "qty", string>> = {};
     if (!draft.name.trim()) e.name = "Enter a product name";
     if (!draft.code.trim()) e.code = "Enter a product code";
     else if (existing.some((p) => p.id !== draft.id && p.code.toLowerCase() === draft.code.trim().toLowerCase())) e.code = "This code is already used by another product";
     if (draft.price !== null && draft.price < 0) e.price = "Price cannot be negative";
+    if (track && (draft.stockQty == null || draft.stockQty < 0)) e.qty = "Enter how many units you have (0 or more)";
     return e;
-  }, [draft, existing]);
+  }, [draft, existing, track]);
   const show = (k: keyof typeof errors) => (submitted ? errors[k] : undefined);
 
   function requestClose() { if (!dirty || window.confirm("Discard your unsaved changes?")) onClose(); }
@@ -68,7 +71,7 @@ function EditorBody({ product, existing, onClose, onSave }: { product: Product; 
     setSubmitted(true);
     if (Object.keys(errors).length) return;
     const cleanVariants = variants.filter((v) => v.label.trim()).map((v) => ({ ...v, label: v.label.trim() }));
-    onSave({ ...draft, name: draft.name.trim(), code: draft.code.trim().toUpperCase(), description: draft.description.trim(), images, image: images[0] ?? "", variants: cleanVariants, variantLabel: cleanVariants.length ? (draft.variantLabel?.trim() || "Option") : undefined, highlights: (draft.highlights ?? []).map((h) => h.trim()).filter(Boolean) });
+    onSave({ ...draft, stockQty: track ? Math.floor(draft.stockQty ?? 0) : null, stockStatus: track ? statusFromQty(Math.floor(draft.stockQty ?? 0), draft.stockStatus) : draft.stockStatus, name: draft.name.trim(), code: draft.code.trim().toUpperCase(), description: draft.description.trim(), images, image: images[0] ?? "", variants: cleanVariants, variantLabel: cleanVariants.length ? (draft.variantLabel?.trim() || "Option") : undefined, highlights: (draft.highlights ?? []).map((h) => h.trim()).filter(Boolean) });
   }
   async function pickFiles(files: FileList | null) {
     if (!files?.length) return;
@@ -110,7 +113,14 @@ function EditorBody({ product, existing, onClose, onSave }: { product: Product; 
       <Divider />
       <Section title="Pricing and availability">
         <TextField label="Price" type="number" value={draft.price ?? ""} onChange={(e) => set("price", e.target.value === "" ? null : Number(e.target.value))} error={Boolean(show("price"))} helperText={show("price") ?? "Leave empty to show “Ask for price” on the website"} slotProps={{ input: { startAdornment: <InputAdornment position="start">LKR</InputAdornment> }, htmlInput: { min: 0, step: 50 } }} />
-        <FormControl><InputLabel>Availability</InputLabel><Select label="Availability" value={draft.stockStatus} onChange={(e) => set("stockStatus", e.target.value as StockStatus)}>{Object.entries(stockLabel).map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}</Select><FormHelperText>{stockHint[draft.stockStatus]}</FormHelperText></FormControl>
+        <Box sx={{ border: "1px solid #dfe3e6", borderRadius: 2, p: 1.75, bgcolor: "#fafbfb" }}>
+          <FormControlLabel sx={{ m: 0, mb: track ? 1.5 : 0, alignItems: "flex-start" }} control={<Switch checked={track} onChange={(e) => { setTrack(e.target.checked); if (e.target.checked && draft.stockQty == null) set("stockQty", 0); }} />} label={<Box><Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>Count stock for this product</Typography><Typography sx={{ fontSize: 12, color: "text.secondary" }}>Recommended. Stock goes down as orders arrive, and you get an alert at {LOW_STOCK_AT} or fewer.</Typography></Box>} />
+          {track ? <Stack spacing={1.5}>
+            <TextField label="Quantity in stock" type="number" value={draft.stockQty ?? ""} onChange={(e) => set("stockQty", e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value))))} error={Boolean(show("qty"))} helperText={show("qty") ?? "Number of units you have right now"} slotProps={{ htmlInput: { min: 0, step: 1, inputMode: "numeric" } }} />
+            {(() => { const st = statusFromQty(draft.stockQty ?? 0, draft.stockStatus); return <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}><Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>Shown on the website as</Typography><Chip size="small" label={stockLabel[st]} color={st === "in_stock" ? "success" : st === "low_stock" ? "warning" : st === "preorder" ? "info" : "default"} variant="outlined" /></Stack>; })()}
+            {(draft.stockQty ?? 0) === 0 && <FormControl size="small"><InputLabel>When none are left</InputLabel><Select label="When none are left" value={draft.stockStatus === "preorder" ? "preorder" : "out_of_stock"} onChange={(e) => set("stockStatus", e.target.value as StockStatus)}><MenuItem value="out_of_stock">Out of stock (cannot be ordered)</MenuItem><MenuItem value="preorder">Pre-order (can still be ordered)</MenuItem></Select></FormControl>}
+          </Stack> : <FormControl><InputLabel>Availability</InputLabel><Select label="Availability" value={draft.stockStatus} onChange={(e) => set("stockStatus", e.target.value as StockStatus)}>{Object.entries(stockLabel).map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}</Select><FormHelperText>{stockHint[draft.stockStatus]}</FormHelperText></FormControl>}
+        </Box>
         <TextField label="Warranty (optional)" value={draft.warranty ?? ""} onChange={(e) => set("warranty", e.target.value)} placeholder="e.g. 1 year" />
       </Section>
       <Divider />

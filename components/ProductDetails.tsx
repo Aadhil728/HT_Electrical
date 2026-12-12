@@ -1,5 +1,6 @@
 "use client";
 
+import { isTracked, leftText } from "@/lib/stock";
 import { useMemo, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -21,6 +22,7 @@ export default function ProductDetails({ product }: { product: Product }) {
   const variant = variants.find((v) => v.id === variantId);
   const price = variant?.price ?? product.price;
   const out = product.stockStatus === "out_of_stock";
+  const maxQty = isTracked(product) ? Math.max(1, Math.min(99, product.stockQty)) : 99;
   const go = (i: number) => setActive((i + images.length) % images.length);
 
   function add(redirect: boolean) {
@@ -52,7 +54,7 @@ export default function ProductDetails({ product }: { product: Product }) {
     <div className="pd-info">
       <p className="product-category">{product.category}</p>
       <h1>{product.name}</h1>
-      <div className="pd-meta"><span>Code: {product.code}</span><span className={`pd-stock ${product.stockStatus}`}><i />{stockText[product.stockStatus]}</span></div>
+      <div className="pd-meta"><span>Code: {product.code}</span><span className={`pd-stock ${product.stockStatus}`}><i />{leftText(product) ?? stockText[product.stockStatus]}</span></div>
       <div className="pd-pricebox">
         <div className="pd-price">{price ? currency.format(price) : "Ask for price"}{price && variant && <small>for {variant.label}</small>}</div>
         <p>{price ? "Final stock and delivery confirmed after you order." : "Send us a message and we will reply with the price."}</p>
@@ -63,8 +65,8 @@ export default function ProductDetails({ product }: { product: Product }) {
 
       <div className="pd-qtyrow">
         <div className="pd-label">Quantity</div>
-        <div className="pd-qty" aria-label="Quantity"><button onClick={() => setQty((q) => Math.max(1, q - 1))} aria-label="Decrease">−</button><span>{qty}</span><button onClick={() => setQty((q) => Math.min(99, q + 1))} aria-label="Increase">+</button></div>
-        {price ? <div className="pd-total">Total <b>{currency.format(price * qty)}</b></div> : null}
+        <div className="pd-qty" aria-label="Quantity"><button onClick={() => setQty((q) => Math.max(1, q - 1))} aria-label="Decrease">−</button><span>{qty}</span><button onClick={() => setQty((q) => Math.min(maxQty, q + 1))} aria-label="Increase">+</button></div>
+        {qty >= maxQty && isTracked(product) && product.stockQty <= 99 ? <div className="pd-total" style={{ color: "#a31521" }}>Max available</div> : null}{price ? <div className="pd-total">Total <b>{currency.format(price * qty)}</b></div> : null}
       </div>
       <div className="pd-actions">
         <button className="primary-button" onClick={() => add(true)} disabled={out}><Icon name="cart" size={17} />{out ? "Out of stock" : price ? "Add to cart" : "Request price"}</button>
