@@ -1,0 +1,343 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import {
+  Alert, Avatar, Box, Button, Checkbox, Chip, CssBaseline, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle,
+  Divider, Drawer, Fab, FormControl, IconButton, InputAdornment, InputLabel, Menu, MenuItem, Paper, Select, Snackbar, Stack,
+  Table, TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow, TableSortLabel, TextField, ThemeProvider,
+  Tooltip, Typography, createTheme, useMediaQuery
+} from "@mui/material";
+import AddRounded from "@mui/icons-material/AddRounded";
+import DashboardRounded from "@mui/icons-material/DashboardRounded";
+import Inventory2Rounded from "@mui/icons-material/Inventory2Rounded";
+import ReceiptLongRounded from "@mui/icons-material/ReceiptLongRounded";
+import SettingsRounded from "@mui/icons-material/SettingsRounded";
+import SearchRounded from "@mui/icons-material/SearchRounded";
+import EditOutlined from "@mui/icons-material/EditOutlined";
+import ContentCopyRounded from "@mui/icons-material/ContentCopyRounded";
+import DeleteOutlineRounded from "@mui/icons-material/DeleteOutlineRounded";
+import LogoutRounded from "@mui/icons-material/LogoutRounded";
+import OpenInNewRounded from "@mui/icons-material/OpenInNewRounded";
+import StarRounded from "@mui/icons-material/StarRounded";
+import WarningAmberRounded from "@mui/icons-material/WarningAmberRounded";
+import ShoppingBagRounded from "@mui/icons-material/ShoppingBagRounded";
+import CheckCircleRounded from "@mui/icons-material/CheckCircleRounded";
+import CloseRounded from "@mui/icons-material/CloseRounded";
+import MenuRounded from "@mui/icons-material/MenuRounded";
+import type { Order, Product, StockStatus } from "@/lib/types";
+import { categories, initialProducts } from "@/lib/products";
+import ProductEditor, { stockLabel } from "./admin/ProductEditor";
+
+const RED = "#c91f2d";
+const LINE = "#e5e7e9";
+
+const theme = createTheme({
+  palette: { mode: "light", primary: { main: RED, dark: "#a31521", contrastText: "#fff" }, background: { default: "#f5f6f7", paper: "#fff" }, text: { primary: "#1e2227", secondary: "#687078" }, divider: LINE },
+  shape: { borderRadius: 10 },
+  typography: {
+    fontFamily: "var(--font-manrope), 'Segoe UI', sans-serif", fontSize: 13,
+    h4: { fontFamily: "var(--font-display), sans-serif", fontWeight: 600, fontSize: 24, letterSpacing: ".01em" },
+    h6: { fontFamily: "var(--font-display), sans-serif", fontWeight: 600, fontSize: 17, letterSpacing: ".01em" },
+    button: { textTransform: "none", fontWeight: 600, fontSize: 13 },
+  },
+  components: {
+    MuiButton: { defaultProps: { disableElevation: true }, styleOverrides: { root: { minHeight: 38, borderRadius: 9 } } },
+    MuiTextField: { defaultProps: { variant: "outlined", size: "small" } },
+    MuiFormControl: { defaultProps: { size: "small" } },
+    MuiOutlinedInput: { styleOverrides: { root: { borderRadius: 9, backgroundColor: "#fff" } } },
+    MuiTableCell: { styleOverrides: { root: { borderColor: "#eceef0", padding: "10px 16px" }, head: { fontWeight: 700, fontSize: 12, color: "#687078", textTransform: "uppercase", letterSpacing: ".05em", backgroundColor: "#f9fafb", whiteSpace: "nowrap" } } },
+    MuiChip: { styleOverrides: { root: { fontWeight: 700, fontSize: 12 } } },
+  },
+});
+
+const nav = [["Overview", DashboardRounded], ["Products", Inventory2Rounded], ["Orders", ReceiptLongRounded], ["Settings", SettingsRounded]] as const;
+type Section = (typeof nav)[number][0];
+
+const blankProduct: Product = { id: "", code: "", name: "", category: "Wall lights", price: null, image: "", description: "", stockStatus: "in_stock" };
+const orderStatuses: Order["status"][] = ["new", "contacted", "confirmed", "preparing", "dispatched", "delivered", "cancelled"];
+const stockColor: Record<StockStatus, "success" | "warning" | "default" | "info"> = { in_stock: "success", low_stock: "warning", out_of_stock: "default", preorder: "info" };
+const orderColor: Record<Order["status"], "default" | "primary" | "info" | "warning" | "success" | "error"> = { new: "primary", contacted: "info", confirmed: "info", preparing: "warning", dispatched: "warning", delivered: "success", cancelled: "error" };
+const lkr = (n: number) => `LKR ${n.toLocaleString("en-LK")}`;
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+type SortKey = "name" | "price" | "category";
+
+function Card({ children, sx }: { children: React.ReactNode; sx?: object }) {
+  return <Paper variant="outlined" sx={{ borderColor: LINE, borderRadius: 3, overflow: "hidden", ...sx }}>{children}</Paper>;
+}
+
+function Thumb({ src, size = 44 }: { src: string; size?: number }) {
+  return <Box sx={{ width: size, height: size, borderRadius: 1.5, overflow: "hidden", bgcolor: "#f0f2f3", border: `1px solid ${LINE}`, flex: "none" }}>{src && <Box component="img" src={src} alt="" loading="lazy" sx={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}</Box>;
+}
+
+export default function AdminApp({ logoutAction }: { logoutAction: () => Promise<void> }) {
+  const compact = useMediaQuery(theme.breakpoints.down("md"));
+  const [products, setProducts] = useState<Product[]>(initialProducts);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [section, setSection] = useState<Section>("Overview");
+  const [navOpen, setNavOpen] = useState(false);
+  const [editing, setEditing] = useState<Product | null>(null);
+  const [notice, setNotice] = useState("");
+  const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
+  const [viewOrder, setViewOrder] = useState<Order | null>(null);
+
+  // product list state
+  const [query, setQuery] = useState("");
+  const [cat, setCat] = useState("all");
+  const [stock, setStock] = useState("all");
+  const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "name", dir: "asc" });
+  const [page, setPage] = useState(0);
+  const [rows, setRows] = useState(10);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [bulkAnchor, setBulkAnchor] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const sp = localStorage.getItem("ht-products");
+    const so = localStorage.getItem("ht-orders");
+    const t = window.setTimeout(() => { if (sp) setProducts(JSON.parse(sp)); if (so) setOrders(JSON.parse(so)); }, 0);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  function persist(next: Product[]) { setProducts(next); localStorage.setItem("ht-products", JSON.stringify(next)); }
+
+  function saveProduct(p: Product) {
+    const exists = products.some((x) => x.id === p.id);
+    persist(exists ? products.map((x) => (x.id === p.id ? p : x)) : [{ ...p, id: crypto.randomUUID() }, ...products]);
+    setEditing(null);
+    setNotice(exists ? "Product updated" : "Product published to the website");
+  }
+  function duplicate(p: Product) {
+    setEditing({ ...p, id: "", code: `${p.code}-COPY`, name: `${p.name} (copy)` });
+  }
+  function confirmDelete() {
+    if (!deleteIds) return;
+    persist(products.filter((p) => !deleteIds.includes(p.id)));
+    setSelected((s) => s.filter((id) => !deleteIds.includes(id)));
+    setNotice(`${deleteIds.length} product${deleteIds.length > 1 ? "s" : ""} deleted`);
+    setDeleteIds(null);
+  }
+  function bulkStock(status: StockStatus) {
+    persist(products.map((p) => (selected.includes(p.id) ? { ...p, stockStatus: status } : p)));
+    setNotice(`${selected.length} product${selected.length > 1 ? "s" : ""} set to ${stockLabel[status].toLowerCase()}`);
+    setBulkAnchor(null);
+  }
+  function setOrderStatus(id: string, status: Order["status"]) {
+    const next = orders.map((o) => (o.id === id ? { ...o, status } : o));
+    setOrders(next);
+    localStorage.setItem("ht-orders", JSON.stringify(next));
+    setViewOrder((v) => (v && v.id === id ? { ...v, status } : v));
+    setNotice("Order status updated");
+  }
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = products.filter((p) => (cat === "all" || p.category === cat) && (stock === "all" || p.stockStatus === stock) && (!q || `${p.name} ${p.code} ${p.category}`.toLowerCase().includes(q)));
+    const dir = sort.dir === "asc" ? 1 : -1;
+    return [...list].sort((a, b) => {
+      if (sort.key === "price") return ((a.price ?? Infinity) - (b.price ?? Infinity)) * dir || 0;
+      return String(a[sort.key]).localeCompare(String(b[sort.key])) * dir;
+    });
+  }, [products, query, cat, stock, sort]);
+  const pageRows = filtered.slice(page * rows, page * rows + rows);
+  const allOnPage = pageRows.length > 0 && pageRows.every((p) => selected.includes(p.id));
+  const filtersActive = query || cat !== "all" || stock !== "all";
+  const toggleSort = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
+
+  const lowStock = products.filter((p) => p.stockStatus === "low_stock" || p.stockStatus === "out_of_stock");
+  const newOrders = orders.filter((o) => o.status === "new");
+  const kpis = [
+    { label: "Products", value: products.length, sub: `${products.filter((p) => p.stockStatus === "in_stock").length} in stock`, icon: <Inventory2Rounded />, tone: "#c91f2d", bg: "#fdecee", go: "Products" as Section },
+    { label: "New orders", value: newOrders.length, sub: `${orders.length} total`, icon: <ShoppingBagRounded />, tone: "#1565c0", bg: "#e7f0fb", go: "Orders" as Section },
+    { label: "Needs restocking", value: lowStock.length, sub: "Low or out of stock", icon: <WarningAmberRounded />, tone: "#b26a00", bg: "#fff3dc", go: "Products" as Section },
+    { label: "Order value", value: lkr(orders.filter((o) => o.status !== "cancelled").reduce((s, o) => s + o.subtotal, 0)), sub: "Excluding cancelled", icon: <CheckCircleRounded />, tone: "#1f7a46", bg: "#e4f5ea", go: "Orders" as Section },
+  ];
+
+  const go = (s: Section) => { setSection(s); setNavOpen(false); };
+
+  const sidebar = <Box sx={{ width: 248, height: "100%", display: "flex", flexDirection: "column", bgcolor: "#fff", color: "#3a4046", borderRight: `1px solid ${LINE}` }}>
+    <Box sx={{ px: 2.75, pt: 2.75, pb: 1.5 }}><Image src="/brand/logo-cropped.png" alt="HT Electrical & Multi Center" width={616} height={191} priority style={{ width: 150, height: "auto", display: "block" }} /></Box>
+    <Typography sx={{ px: 2.75, pt: 1.5, pb: 0.75, fontSize: 11, fontWeight: 800, letterSpacing: ".1em", color: "#8a9298" }}>MANAGE</Typography>
+    <Stack spacing={0.5} sx={{ px: 1.5 }}>
+      {nav.map(([label, Icon]) => {
+        const active = section === label;
+        return <Button key={label} onClick={() => go(label)} startIcon={<Icon sx={{ fontSize: 20 }} />} aria-current={active ? "page" : undefined}
+          endIcon={label === "Orders" && newOrders.length ? <Chip size="small" label={newOrders.length} sx={{ bgcolor: RED, color: "#fff", height: 20, fontSize: 11 }} /> : undefined}
+          sx={{ justifyContent: "flex-start", px: 1.5, py: 1, color: active ? RED : "#4a5157", bgcolor: active ? "#fdecee" : "transparent", "&:hover": { bgcolor: active ? "#fbdfe2" : "#f4f6f7" }, "& .MuiButton-endIcon": { ml: "auto" } }}>{label}</Button>;
+      })}
+    </Stack>
+    <Box sx={{ flex: 1 }} />
+    <Box sx={{ p: 1.5 }}>
+      <Button component={Link} href="/" target="_blank" fullWidth startIcon={<OpenInNewRounded sx={{ fontSize: 18 }} />} sx={{ justifyContent: "flex-start", color: "#4a5157", px: 1.5, "&:hover": { bgcolor: "#f4f6f7" } }}>View website</Button>
+      <Divider sx={{ my: 1.5, borderColor: LINE }} />
+      <Stack direction="row" spacing={1.25} sx={{ alignItems: "center",  px: 0.5 }}>
+        <Avatar sx={{ bgcolor: RED, width: 34, height: 34, fontSize: 13, fontWeight: 800 }}>HT</Avatar>
+        <Box sx={{ minWidth: 0, flex: 1 }}><Typography noWrap sx={{ fontSize: 13, fontWeight: 700, color: "text.primary" }}>Store admin</Typography><Typography noWrap sx={{ fontSize: 11.5, color: "text.secondary" }}>Signed in</Typography></Box>
+        <Box component="form" action={logoutAction}><Tooltip title="Sign out"><IconButton type="submit" aria-label="Sign out" sx={{ color: "#6b737a" }}><LogoutRounded fontSize="small" /></IconButton></Tooltip></Box>
+      </Stack>
+    </Box>
+  </Box>;
+
+  const subtitle: Record<Section, string> = { Overview: "A quick look at your store today.", Products: "Manage the catalogue shown on your website.", Orders: "Orders placed on the website, before WhatsApp confirmation.", Settings: "Business information used across the store." };
+
+  return <ThemeProvider theme={theme}><CssBaseline />
+    <Box sx={{ display: "flex", minHeight: "100dvh", bgcolor: "background.default" }}>
+      {!compact && <Drawer variant="permanent" slotProps={{ paper: { sx: { width: 248, border: 0 } } }}>{sidebar}</Drawer>}
+      {compact && <Drawer open={navOpen} onClose={() => setNavOpen(false)} slotProps={{ paper: { sx: { border: 0 } } }}>{sidebar}</Drawer>}
+
+      <Box component="main" sx={{ flex: 1, minWidth: 0, ml: compact ? 0 : "248px" }}>
+        <Box component="header" sx={{ position: "sticky", top: 0, zIndex: 5, bgcolor: "rgba(245,246,247,.92)", backdropFilter: "blur(8px)", borderBottom: `1px solid ${LINE}`, px: { xs: 2, md: 4 }, py: 1.5, display: "flex", alignItems: "center", gap: 1.5 }}>
+          {compact && <IconButton onClick={() => setNavOpen(true)} aria-label="Open menu" edge="start"><MenuRounded /></IconButton>}
+          <Box sx={{ flex: 1, minWidth: 0 }}><Typography variant="h4" noWrap sx={{ fontSize: 21, lineHeight: 1.2 }}>{section}</Typography><Typography noWrap sx={{ fontSize: 12.5, color: "text.secondary" }}>{subtitle[section]}</Typography></Box>
+          {section === "Products" && !compact && <Button variant="contained" startIcon={<AddRounded />} onClick={() => setEditing({ ...blankProduct })}>Add product</Button>}
+        </Box>
+
+        <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1360, mx: "auto" }}>
+          {/* ---------- Overview ---------- */}
+          {section === "Overview" && <Stack spacing={3}>
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2,1fr)", lg: "repeat(4,1fr)" }, gap: 2 }}>
+              {kpis.map((k) => <Card key={k.label} sx={{ p: 2.25, cursor: "pointer", transition: "box-shadow .15s", "&:hover": { boxShadow: "0 6px 20px rgba(31,46,53,.08)" } }}>
+                <Box onClick={() => go(k.go)} sx={{ display: "flex", gap: 1.75, alignItems: "center" }}>
+                  <Box sx={{ width: 44, height: 44, borderRadius: 2, display: "grid", placeItems: "center", bgcolor: k.bg, color: k.tone, flex: "none" }}>{k.icon}</Box>
+                  <Box sx={{ minWidth: 0 }}><Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>{k.label}</Typography><Typography sx={{ fontSize: 19, fontWeight: 700, lineHeight: 1.25 }} noWrap>{k.value}</Typography><Typography sx={{ fontSize: 12, color: "text.secondary" }}>{k.sub}</Typography></Box>
+                </Box>
+              </Card>)}
+            </Box>
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1.5fr 1fr" }, gap: 2 }}>
+              <Card>
+                <Stack direction="row" sx={{ alignItems: "center",  px: 2.5, py: 1.75 }}><Typography variant="h6" sx={{ flex: 1 }}>Recent orders</Typography><Button size="small" onClick={() => go("Orders")}>View all</Button></Stack>
+                <Divider />
+                {orders.length ? orders.slice(0, 5).map((o) => <Stack key={o.id} direction="row" spacing={2} sx={{ alignItems: "center",  px: 2.5, py: 1.5, borderBottom: `1px solid #f0f1f2`, "&:last-child": { border: 0 } }}>
+                  <Box sx={{ flex: 1, minWidth: 0 }}><Typography sx={{ fontWeight: 600, fontSize: 13 }} noWrap>{o.id}</Typography><Typography sx={{ fontSize: 12, color: "text.secondary" }} noWrap>{o.name} · {new Date(o.createdAt).toLocaleDateString("en-LK")}</Typography></Box>
+                  <Typography sx={{ fontWeight: 600, fontSize: 13 }}>{lkr(o.subtotal)}</Typography><Chip size="small" label={cap(o.status)} color={orderColor[o.status]} variant="outlined" />
+                </Stack>) : <Box sx={{ p: 5, textAlign: "center" }}><ReceiptLongRounded sx={{ fontSize: 40, color: "#b9bfc4" }} /><Typography sx={{ fontWeight: 700, mt: 1 }}>No orders yet</Typography><Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>New website orders will show up here.</Typography></Box>}
+              </Card>
+              <Card>
+                <Stack direction="row" sx={{ alignItems: "center",  px: 2.5, py: 1.75 }}><Typography variant="h6" sx={{ flex: 1 }}>Needs attention</Typography></Stack>
+                <Divider />
+                {lowStock.length ? lowStock.slice(0, 6).map((p) => <Stack key={p.id} direction="row" spacing={1.5} sx={{ alignItems: "center",  px: 2.5, py: 1.25, borderBottom: "1px solid #f0f1f2", "&:last-child": { border: 0 } }}>
+                  <Thumb src={p.image} size={38} /><Box sx={{ flex: 1, minWidth: 0 }}><Typography noWrap sx={{ fontSize: 13, fontWeight: 650 }}>{p.name}</Typography><Typography sx={{ fontSize: 11.5, color: "text.secondary" }}>{p.code}</Typography></Box>
+                  <Chip size="small" label={stockLabel[p.stockStatus]} color={stockColor[p.stockStatus]} variant="outlined" onClick={() => setEditing({ ...p })} />
+                </Stack>) : <Box sx={{ p: 4, textAlign: "center" }}><CheckCircleRounded sx={{ fontSize: 36, color: "#1f7a46" }} /><Typography sx={{ fontWeight: 700, mt: 1 }}>All stocked up</Typography></Box>}
+              </Card>
+            </Box>
+            <Card sx={{ p: 2.5, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2 }}>
+              <Box sx={{ flex: 1, minWidth: 220 }}><Typography variant="h6">Quick actions</Typography><Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>Common tasks in one click.</Typography></Box>
+              <Button variant="contained" startIcon={<AddRounded />} onClick={() => { go("Products"); setEditing({ ...blankProduct }); }}>Add product</Button>
+              <Button variant="outlined" onClick={() => go("Orders")}>Review orders</Button>
+              <Button variant="outlined" component={Link} href="/" target="_blank" endIcon={<OpenInNewRounded sx={{ fontSize: 16 }} />}>Open storefront</Button>
+            </Card>
+          </Stack>}
+
+          {/* ---------- Products ---------- */}
+          {section === "Products" && <Card>
+            <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} sx={{ p: 2, alignItems: { md: "center" } }}>
+              <TextField value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} placeholder="Search by name, code or category" sx={{ flex: 1, minWidth: 200 }}
+                slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchRounded sx={{ color: "#8a9298" }} /></InputAdornment>, endAdornment: query ? <IconButton size="small" aria-label="Clear search" onClick={() => setQuery("")}><CloseRounded fontSize="small" /></IconButton> : undefined } }} />
+              <FormControl sx={{ minWidth: 180 }}><InputLabel>Category</InputLabel><Select label="Category" value={cat} onChange={(e) => { setCat(e.target.value); setPage(0); }}><MenuItem value="all">All categories</MenuItem>{categories.slice(1).map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}</Select></FormControl>
+              <FormControl sx={{ minWidth: 150 }}><InputLabel>Availability</InputLabel><Select label="Availability" value={stock} onChange={(e) => { setStock(e.target.value); setPage(0); }}><MenuItem value="all">All</MenuItem>{Object.entries(stockLabel).map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}</Select></FormControl>
+              {filtersActive && <Button color="inherit" onClick={() => { setQuery(""); setCat("all"); setStock("all"); setPage(0); }}>Clear</Button>}
+            </Stack>
+
+            {selected.length > 0 && <Stack direction="row" spacing={1.5} sx={{ alignItems: "center",  px: 2, py: 1, bgcolor: "#fdecee", borderBlock: `1px solid #f6c9cd` }}>
+              <Typography sx={{ fontWeight: 700, fontSize: 13 }}>{selected.length} selected</Typography>
+              <Button size="small" variant="outlined" onClick={(e) => setBulkAnchor(e.currentTarget)}>Set availability</Button>
+              <Button size="small" color="error" startIcon={<DeleteOutlineRounded />} onClick={() => setDeleteIds(selected)}>Delete</Button>
+              <Box sx={{ flex: 1 }} /><Button size="small" color="inherit" onClick={() => setSelected([])}>Clear selection</Button>
+              <Menu anchorEl={bulkAnchor} open={Boolean(bulkAnchor)} onClose={() => setBulkAnchor(null)}>{Object.entries(stockLabel).map(([v, l]) => <MenuItem key={v} onClick={() => bulkStock(v as StockStatus)}>{l}</MenuItem>)}</Menu>
+            </Stack>}
+
+            <TableContainer sx={{ maxHeight: "calc(100dvh - 300px)", minHeight: 240 }}>
+              <Table stickyHeader size="small" aria-label="Products">
+                <TableHead><TableRow>
+                  <TableCell padding="checkbox" sx={{ pl: 1 }}><Checkbox size="small" checked={allOnPage} indeterminate={!allOnPage && pageRows.some((p) => selected.includes(p.id))} onChange={(e) => setSelected((s) => e.target.checked ? [...new Set([...s, ...pageRows.map((p) => p.id)])] : s.filter((id) => !pageRows.some((p) => p.id === id)))} slotProps={{ input: { "aria-label": "Select all on this page" } }} /></TableCell>
+                  <TableCell sortDirection={sort.key === "name" ? sort.dir : false}><TableSortLabel active={sort.key === "name"} direction={sort.dir} onClick={() => toggleSort("name")}>Product</TableSortLabel></TableCell>
+                  {!compact && <TableCell sortDirection={sort.key === "category" ? sort.dir : false}><TableSortLabel active={sort.key === "category"} direction={sort.dir} onClick={() => toggleSort("category")}>Category</TableSortLabel></TableCell>}
+                  <TableCell align="right" sortDirection={sort.key === "price" ? sort.dir : false}><TableSortLabel active={sort.key === "price"} direction={sort.dir} onClick={() => toggleSort("price")}>Price</TableSortLabel></TableCell>
+                  <TableCell>Availability</TableCell>
+                  {!compact && <TableCell>Visibility</TableCell>}
+                  <TableCell align="right">Actions</TableCell>
+                </TableRow></TableHead>
+                <TableBody>
+                  {pageRows.map((p) => <TableRow key={p.id} hover selected={selected.includes(p.id)} sx={{ "&:last-child td": { border: 0 } }}>
+                    <TableCell padding="checkbox" sx={{ pl: 1 }}><Checkbox size="small" checked={selected.includes(p.id)} onChange={() => setSelected((s) => s.includes(p.id) ? s.filter((id) => id !== p.id) : [...s, p.id])} slotProps={{ input: { "aria-label": `Select ${p.name}` } }} /></TableCell>
+                    <TableCell><Stack direction="row" spacing={1.5} sx={{ alignItems: "center",  cursor: "pointer" }} onClick={() => setEditing({ ...p })}><Thumb src={p.image} /><Box sx={{ minWidth: 0 }}><Typography noWrap sx={{ fontWeight: 600, fontSize: 13, maxWidth: 280 }}>{p.name}</Typography><Typography sx={{ fontSize: 12, color: "text.secondary" }}>{p.code}</Typography></Box></Stack></TableCell>
+                    {!compact && <TableCell sx={{ color: "text.secondary" }}>{p.category}</TableCell>}
+                    <TableCell align="right" sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{p.price ? lkr(p.price) : <Typography component="span" sx={{ color: "text.secondary", fontSize: 12.5, fontWeight: 500 }}>Ask for price</Typography>}</TableCell>
+                    <TableCell><Chip size="small" label={stockLabel[p.stockStatus]} color={stockColor[p.stockStatus]} variant="outlined" /></TableCell>
+                    {!compact && <TableCell><Stack direction="row" spacing={0.75}>{p.featured && <Chip size="small" icon={<StarRounded />} label="Featured" sx={{ bgcolor: "#fff3dc", color: "#8a5a00", "& .MuiChip-icon": { color: "#d99100" } }} />}{p.newArrival && <Chip size="small" label="New" sx={{ bgcolor: "#fdecee", color: RED }} />}{!p.featured && !p.newArrival && <Typography sx={{ fontSize: 12, color: "#9aa1a6" }}>—</Typography>}</Stack></TableCell>}
+                    <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                      <Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${p.name}`} onClick={() => setEditing({ ...p })}><EditOutlined fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Duplicate"><IconButton size="small" aria-label={`Duplicate ${p.name}`} onClick={() => duplicate(p)}><ContentCopyRounded fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete"><IconButton size="small" aria-label={`Delete ${p.name}`} onClick={() => setDeleteIds([p.id])} sx={{ "&:hover": { color: "error.main" } }}><DeleteOutlineRounded fontSize="small" /></IconButton></Tooltip>
+                    </TableCell>
+                  </TableRow>)}
+                  {!pageRows.length && <TableRow><TableCell colSpan={7} sx={{ border: 0 }}><Box sx={{ py: 7, textAlign: "center" }}><Inventory2Rounded sx={{ fontSize: 44, color: "#b9bfc4" }} /><Typography sx={{ fontWeight: 700, mt: 1 }}>{filtersActive ? "No products match your filters" : "No products yet"}</Typography><Typography sx={{ fontSize: 12.5, color: "text.secondary", mb: 2 }}>{filtersActive ? "Try a different search or clear the filters." : "Add your first product to show it on the website."}</Typography>{filtersActive ? <Button variant="outlined" onClick={() => { setQuery(""); setCat("all"); setStock("all"); }}>Clear filters</Button> : <Button variant="contained" startIcon={<AddRounded />} onClick={() => setEditing({ ...blankProduct })}>Add product</Button>}</Box></TableCell></TableRow>}
+                </TableBody>
+              </Table>
+            </TableContainer>
+            <Divider />
+            <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, v) => setPage(v)} rowsPerPage={rows} onRowsPerPageChange={(e) => { setRows(Number(e.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50]} labelRowsPerPage="Rows" />
+          </Card>}
+
+          {/* ---------- Orders ---------- */}
+          {section === "Orders" && <Card>
+            <TableContainer>
+              <Table size="small" aria-label="Orders">
+                <TableHead><TableRow><TableCell>Order</TableCell><TableCell>Customer</TableCell>{!compact && <TableCell>Date</TableCell>}<TableCell align="right">Total</TableCell><TableCell>Status</TableCell><TableCell align="right">Details</TableCell></TableRow></TableHead>
+                <TableBody>
+                  {orders.map((o) => <TableRow key={o.id} hover sx={{ "&:last-child td": { border: 0 } }}>
+                    <TableCell sx={{ fontWeight: 700 }}>{o.id}</TableCell>
+                    <TableCell><Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>{o.name}</Typography><Typography sx={{ fontSize: 12, color: "text.secondary" }}>{o.phone}</Typography></TableCell>
+                    {!compact && <TableCell sx={{ color: "text.secondary" }}>{new Date(o.createdAt).toLocaleString("en-LK", { dateStyle: "medium", timeStyle: "short" })}</TableCell>}
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>{lkr(o.subtotal)}</TableCell>
+                    <TableCell><Select size="small" value={o.status} onChange={(e) => setOrderStatus(o.id, e.target.value as Order["status"])} sx={{ minWidth: 130, fontSize: 13 }} aria-label="Order status">{orderStatuses.map((s) => <MenuItem key={s} value={s}>{cap(s)}</MenuItem>)}</Select></TableCell>
+                    <TableCell align="right"><Button size="small" onClick={() => setViewOrder(o)}>View</Button></TableCell>
+                  </TableRow>)}
+                  {!orders.length && <TableRow><TableCell colSpan={6} sx={{ border: 0 }}><Box sx={{ py: 8, textAlign: "center" }}><ReceiptLongRounded sx={{ fontSize: 48, color: "#b9bfc4" }} /><Typography sx={{ fontWeight: 700, mt: 1 }}>No orders yet</Typography><Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>Website orders appear here before the customer opens WhatsApp.</Typography></Box></TableCell></TableRow>}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </Card>}
+
+          {/* ---------- Settings ---------- */}
+          {section === "Settings" && <Card sx={{ p: { xs: 2, sm: 3 }, maxWidth: 720 }}>
+            <Typography variant="h6">Business information</Typography>
+            <Typography sx={{ color: "text.secondary", fontSize: 12.5, mt: 0.5, mb: 3 }}>These details are managed in the application configuration.</Typography>
+            <Stack spacing={2}>
+              <TextField label="Business name" value="HT Electrical & Multi Center" slotProps={{ input: { readOnly: true } }} />
+              <TextField label="WhatsApp number" value="+94 76 913 0318" slotProps={{ input: { readOnly: true } }} />
+              <TextField label="Store address" multiline value="No. 199/F2, Main Street, Pallam, Malwana" slotProps={{ input: { readOnly: true } }} />
+              <Alert severity="info">Contact details are locked to prevent accidental changes. An editable settings page arrives with the database connection.</Alert>
+            </Stack>
+          </Card>}
+        </Box>
+      </Box>
+
+      {compact && section === "Products" && <Fab color="primary" aria-label="Add product" onClick={() => setEditing({ ...blankProduct })} sx={{ position: "fixed", right: 20, bottom: 20 }}><AddRounded /></Fab>}
+
+      <ProductEditor product={editing} existing={products} onClose={() => setEditing(null)} onSave={saveProduct} />
+
+      <Dialog open={Boolean(deleteIds)} onClose={() => setDeleteIds(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 800 }}>Delete {deleteIds && deleteIds.length > 1 ? `${deleteIds.length} products` : "this product"}?</DialogTitle>
+        <DialogContent><DialogContentText>{deleteIds && deleteIds.length === 1 ? `“${products.find((p) => p.id === deleteIds[0])?.name ?? ""}” will be removed from the website.` : "These products will be removed from the website."} This cannot be undone.</DialogContentText></DialogContent>
+        <DialogActions sx={{ p: 2 }}><Button color="inherit" onClick={() => setDeleteIds(null)}>Cancel</Button><Button color="error" variant="contained" onClick={confirmDelete}>Delete</Button></DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(viewOrder)} onClose={() => setViewOrder(null)} maxWidth="sm" fullWidth>
+        {viewOrder && <>
+          <DialogTitle sx={{ fontWeight: 800 }}>Order {viewOrder.id}</DialogTitle>
+          <DialogContent dividers>
+            <Stack spacing={0.5} sx={{ mb: 2 }}><Typography sx={{ fontWeight: 700 }}>{viewOrder.name} · {viewOrder.phone}</Typography><Typography sx={{ fontSize: 13, color: "text.secondary" }}>{cap(viewOrder.deliveryMethod)} · {viewOrder.district}{viewOrder.address ? ` · ${viewOrder.address}` : ""}</Typography>{viewOrder.notes && <Typography sx={{ fontSize: 13 }}>Note: {viewOrder.notes}</Typography>}</Stack>
+            {viewOrder.lines.map((l) => <Stack key={l.product.id} direction="row" spacing={1.5} sx={{ alignItems: "center",  py: 1, borderTop: `1px solid ${LINE}` }}><Thumb src={l.product.image} size={40} /><Typography sx={{ flex: 1, fontSize: 13.5 }}>{l.product.name} × {l.quantity}</Typography><Typography sx={{ fontWeight: 600, fontSize: 13 }}>{l.product.price ? lkr(l.product.price * l.quantity) : "—"}</Typography></Stack>)}
+            <Stack direction="row" sx={{ pt: 1.5, borderTop: `1px solid ${LINE}` }}><Typography sx={{ flex: 1, fontWeight: 800 }}>Total</Typography><Typography sx={{ fontWeight: 800 }}>{lkr(viewOrder.subtotal)}</Typography></Stack>
+          </DialogContent>
+          <DialogActions sx={{ p: 2 }}><Select size="small" value={viewOrder.status} onChange={(e) => setOrderStatus(viewOrder.id, e.target.value as Order["status"])} sx={{ minWidth: 150, mr: "auto" }}>{orderStatuses.map((s) => <MenuItem key={s} value={s}>{cap(s)}</MenuItem>)}</Select><Button onClick={() => setViewOrder(null)}>Close</Button></DialogActions>
+        </>}
+      </Dialog>
+
+      <Snackbar open={Boolean(notice)} autoHideDuration={3000} onClose={() => setNotice("")} anchorOrigin={{ vertical: "bottom", horizontal: "center" }}><Alert severity="success" variant="filled" onClose={() => setNotice("")} sx={{ width: "100%" }}>{notice}</Alert></Snackbar>
+    </Box>
+  </ThemeProvider>;
+}
