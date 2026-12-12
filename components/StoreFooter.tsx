@@ -28,13 +28,13 @@ export default function StoreFooter() {
         </ul>
       </div>
       <div><h3>Shop</h3>{shop.map(([label, slug]) => <Link key={slug} href={`/categories/${slug}`}>{label}</Link>)}</div>
-      <div><h3>Customer care</h3><Link href="/shop">All products</Link><Link href="/cart">Your cart</Link><Link href="/checkout">Checkout</Link><a href="https://wa.me/94769130318">WhatsApp support</a><a href="tel:+94769130318">Call to order</a></div>
+      <div><h3>Customer care</h3><Link href="/shop">All products</Link><Link href="/cart">Your cart</Link><Link href="/checkout">Checkout</Link><a href="https://wa.me/94769130318">WhatsApp support</a><a href="tel:+94769130318">Call to order</a></div><div><h3>Information</h3><Link href="/about">About us</Link><Link href="/privacy-policy">Privacy policy</Link><Link href="/returns-and-refunds">Returns &amp; refund policy</Link></div>
       <div><h3>How ordering works</h3><ol className="footer-steps"><li><b>1</b>Add products to your cart</li><li><b>2</b>Place the order and get an order ID</li><li><b>3</b>Confirm stock and delivery on WhatsApp</li><li><b>4</b>Pay and receive your order</li></ol></div>
     </div>
     <div className="footer-bottom"><div className="shop-container">
       <span>© 2026 HT Electrical &amp; Multi Center. All rights reserved.</span>
       <span className="footer-pay"><Icon name="wallet" size={16} />Cash on delivery · Bank transfer · Pay at store</span>
-      <span className="footer-links"><Link href="/admin">Staff login</Link><a href="#top" aria-label="Back to top"><Icon name="up" size={16} />Top</a></span>
+      <span className="footer-links"><Link href="/about">About</Link><Link href="/privacy-policy">Privacy</Link><Link href="/returns-and-refunds">Returns</Link><Link href="/admin">Staff login</Link><a href="#top" aria-label="Back to top"><Icon name="up" size={16} />Top</a></span>
     </div></div>
   </footer>;
 }

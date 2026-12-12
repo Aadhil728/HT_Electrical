@@ -633,3 +633,55 @@ h1,h2,h3{font-weight:600;letter-spacing:.01em}
   .checkout-page fieldset{padding:16px;margin:20px 0}
 }
 @media(max-width:760px){.quick-promos,.compact-section .commerce-grid,.hero-visual.hero-collage{scroll-padding-inline:14px}}
+
+/* ---------- Information pages ---------- */
+.footer-grid{grid-template-columns:1.5fr .8fr .9fr .9fr 1.2fr}
+.info-hero{background:linear-gradient(120deg,#10262b,#1b3b42);color:#fff;padding:8px 0 30px}
+.info-hero .breadcrumbs{color:#9fb0b4;padding:14px 0 6px}.info-hero .breadcrumbs a{color:#c9d3d6}.info-hero .breadcrumbs strong{color:#fff}
+.info-hero h1{font-size:34px;margin:6px 0 8px;color:#fff}
+.info-hero p{margin:0;color:#c9d3d6;max-width:620px;font-size:15px;line-height:1.6}
+.info-hero small{display:inline-block;margin-top:12px;color:#9fb0b4;font-size:12px}
+.info-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:36px;padding-block:32px 56px;align-items:start}
+.info-side{position:sticky;top:14px;display:grid;gap:14px}
+.info-side nav{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 8px}
+.info-side h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 8px 8px;font-family:var(--font-manrope),sans-serif;font-weight:800}
+.info-side nav a{display:block;padding:8px 10px;border-radius:8px;font-size:13px;color:#3a4046}
+.info-side nav a:hover{background:#f4f6f7;color:var(--red)}
+.info-side nav a.on{background:#fdecee;color:var(--red);font-weight:700}
+.info-help{display:grid;gap:3px;background:#fdecee;border-radius:14px;padding:16px;color:var(--red);font-size:13px}
+.info-help strong{color:var(--ink);margin-top:4px}.info-help span{color:var(--muted)}
+.info-help a{font-weight:700;color:var(--red);margin-top:4px}
+.info-body{background:#fff;border:1px solid var(--line);border-radius:16px;padding:32px 36px;min-width:0}
+.info-body section{padding-block:18px;border-bottom:1px solid #eef0f1;scroll-margin-top:80px}
+.info-body section:last-child{border-bottom:0}
+.info-body h2{font-size:21px;margin:0 0 10px;display:flex;align-items:center;gap:12px}
+.info-body h2 span{width:28px;height:28px;border-radius:8px;background:#fdecee;color:var(--red);display:grid;place-items:center;font-family:var(--font-manrope),sans-serif;font-size:13px;font-weight:800;flex:none}
+.info-body p,.info-body li{font-size:14.5px;line-height:1.75;color:#3f464c}
+.info-body p{margin:0 0 10px}
+.info-body ul,.info-body ol{margin:0 0 10px;padding-left:20px;display:grid;gap:6px}
+.info-body a{color:var(--red);font-weight:600}
+.info-body a.primary-button{color:#fff}
+.info-story{display:grid;grid-template-columns:300px 1fr;gap:28px;align-items:center}
+.story-img{position:relative;aspect-ratio:4/5;border-radius:14px;overflow:hidden}.story-img img{object-fit:cover}
+.info-values{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.info-values>div{border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:4px;align-content:start}
+.info-values svg{color:var(--red)}.info-values p{margin:0;font-size:13.5px}
+.info-steps{list-style:none!important;padding:0!important}
+.info-steps li{display:flex;gap:14px;align-items:flex-start}
+.info-steps b{width:30px;height:30px;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center;font-size:13px;flex:none}
+.info-steps span{display:grid;font-size:13.5px}.info-steps strong{font-size:14.5px;color:var(--ink)}
+.info-contact{display:grid;gap:12px;margin-bottom:16px}
+.info-contact>div{display:flex;gap:12px;align-items:flex-start;background:#f6f7f8;border-radius:12px;padding:14px 16px}
+.info-contact svg{color:var(--red);margin-top:2px;flex:none}.info-contact span{display:grid;font-size:14px}
+@media(max-width:1100px){.footer-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:900px){
+  .info-layout{grid-template-columns:1fr;gap:16px;padding-block:16px 32px}
+  .info-side{position:static;order:2}
+  .info-toc{display:none}
+  .info-body{padding:20px 16px;border-radius:14px}
+  .info-story{grid-template-columns:1fr}.story-img{aspect-ratio:16/10}
+  .info-hero h1{font-size:26px}
+  .info-hero p{font-size:14px}
+  .info-body h2{font-size:18px}
+  .info-values{grid-template-columns:1fr}
+}
