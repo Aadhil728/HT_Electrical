@@ -77,7 +77,12 @@ function EditorBody({ product, existing, onClose, onSave }: { product: Product; 
     const added: string[] = [];
     for (const file of Array.from(files).slice(0, room)) {
       if (!file.type.startsWith("image/")) { setImageError("Only image files (JPG, PNG, WebP) can be added."); continue; }
-      try { added.push(await resizeToDataUrl(file)); } catch { setImageError("One image could not be read."); }
+      try {
+        const res = await fetch("/admin/api/upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dataUrl: await resizeToDataUrl(file) }) });
+        const data = (await res.json()) as { url?: string; error?: string };
+        if (!res.ok || !data.url) { setImageError(data.error ?? "Photo upload failed."); continue; }
+        added.push(data.url);
+      } catch { setImageError("One image could not be uploaded."); }
     }
     if (added.length) { setImages([...images, ...added]); if (files.length > room) setImageError("Only 5 photos are allowed. Extra files were skipped."); else setImageError(""); }
   }

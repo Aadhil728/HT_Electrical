@@ -2,14 +2,19 @@ import Image from "next/image";
 import Link from "next/link";
 import ShopLayout from "@/components/ShopLayout";
 import ProductGrid from "@/components/ProductGrid";
-import { categories, initialProducts } from "@/lib/products";
+import { categories } from "@/lib/products";
+import { getProducts } from "@/lib/db";
 import { categorySlug } from "@/lib/store";
 import Icon, { categoryIcon } from "@/components/Icons";
+import JsonLd from "@/components/JsonLd";
+import { storeJsonLd } from "@/lib/site";
 
-export default function Home() {
+export default async function Home() {
+  const initialProducts = await getProducts();
   const newArrivals = [...new Map(initialProducts.filter((product) => product.newArrival).concat(initialProducts.slice(4, 6)).map((product) => [product.id, product])).values()];
   const everydayEssentials = initialProducts.filter((product) => ["Switches and sockets", "Breakers and MCB boxes", "Bulbs and tube lights", "Wires and cables"].includes(product.category));
   return <ShopLayout>
+    <JsonLd data={storeJsonLd} />
     <nav className="m-cats" aria-label="Browse categories"><Link href="/shop"><span><Icon name="grid" size={22} /></span>All</Link>{categories.slice(1).map((category) => <Link href={`/categories/${categorySlug(category)}`} key={category}><span><Icon name={categoryIcon(category)} size={22} /></span>{category.replace(" and ", " & ").split(" ").slice(0, 2).join(" ")}</Link>)}</nav>
     <section className="commerce-hero"><div className="shop-container hero-grid"><div className="hero-copy"><span className="hero-label">Lighting and electrical essentials</span><h1>Power your space with products you can trust.</h1><p>Shop online, receive an order ID, then confirm stock and delivery directly with our team.</p><div className="hero-actions"><Link href="/shop" className="primary-button">Shop all products</Link><Link href="/categories/wall-lights" className="secondary-button">Explore lighting</Link></div></div><div className="hero-visual hero-collage"><div className="collage-main"><Image src="/products/ceiling-fan.jpg" alt="Ceiling fan" fill priority sizes="(max-width: 800px) 100vw, 25vw" /></div><div className="collage-a"><Image src="/products/wall-light.jpg" alt="Wall light" fill sizes="20vw" /></div><div className="collage-b"><Image src="/products/tip-switch.jpg" alt="Tip switch" fill sizes="20vw" /></div><div className="collage-c"><Image src="/products/led-bulb.jpg" alt="LED bulb" fill sizes="20vw" /></div></div></div></section>
     <section className="quick-promos shop-container"><Link href="/categories/fans"><div><span>Cool every room</span><strong>Ceiling and stand fans</strong><small>Explore the range</small></div><Image src="/products/ceiling-fan.jpg" alt="Ceiling fans" width={210} height={130} /></Link><Link href="/categories/outdoor-lights"><div><span>Light the exterior</span><strong>Outdoor wall lighting</strong><small>Shop outdoor lights</small></div><Image src="/products/outdoor-light.jpg" alt="Outdoor lighting" width={210} height={130} /></Link><Link href="/categories/switches-and-sockets"><div><span>Complete the installation</span><strong>Switches and sockets</strong><small>Browse essentials</small></div><Image src="/products/tip-switch.jpg" alt="Switches and sockets" width={210} height={130} /></Link></section>

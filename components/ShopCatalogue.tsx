@@ -21,7 +21,7 @@ function Group({ title, children, open = true }: { title: string; children: Reac
 }
 
 export default function ShopCatalogue({ products, title, query = "", initialCategory }: { products: Product[]; title: string; query?: string; initialCategory?: string }) {
-  const [catalogue, setCatalogue] = useState(products);
+  const catalogue = products;
   const [f, setF] = useState<Filters>(() => empty(initialCategory ? [initialCategory] : []));
   const [search, setSearch] = useState(query);
   const [sort, setSort] = useState("featured");
@@ -29,12 +29,6 @@ export default function ShopCatalogue({ products, title, query = "", initialCate
   const [drawer, setDrawer] = useState(false);
   const [notice, setNotice] = useState("");
 
-  useEffect(() => {
-    const saved = localStorage.getItem("ht-products");
-    if (!saved) return;
-    const t = window.setTimeout(() => setCatalogue(JSON.parse(saved) as Product[]), 0);
-    return () => window.clearTimeout(t);
-  }, []);
   useEffect(() => { document.body.style.overflow = drawer ? "hidden" : ""; return () => { document.body.style.overflow = ""; }; }, [drawer]);
 
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => { setF((p) => ({ ...p, [k]: v })); setShown(PAGE); };

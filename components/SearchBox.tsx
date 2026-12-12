@@ -39,12 +39,12 @@ export default function SearchBox() {
   const [active, setActive] = useState(-1);
   const root = useRef<HTMLFormElement>(null);
 
-  useEffect(() => {
-    const saved = localStorage.getItem("ht-products");
-    if (!saved) return;
-    const t = window.setTimeout(() => { try { setCatalogue(JSON.parse(saved) as Product[]); } catch {} }, 0);
-    return () => window.clearTimeout(t);
-  }, []);
+  const loaded = useRef(false);
+  const load = () => {
+    if (loaded.current) return;
+    loaded.current = true;
+    fetch("/api/products").then((r) => (r.ok ? r.json() : Promise.reject())).then((list: Product[]) => { if (Array.isArray(list) && list.length) setCatalogue(list); }).catch(() => { loaded.current = false; });
+  };
 
   useEffect(() => {
     const away = (e: MouseEvent) => { if (root.current && !root.current.contains(e.target as Node)) setOpen(false); };
@@ -80,7 +80,7 @@ export default function SearchBox() {
     <Icon name="search" size={18} className="search-icon" />
     <input name="q" value={q} autoComplete="off" role="combobox" aria-expanded={showPanel} aria-controls="search-results" aria-autocomplete="list"
       aria-activedescendant={active >= 0 ? `sr-${active}` : undefined} aria-label="Search products" placeholder="Search lights, fans, switches and more"
-      onChange={(e) => { setQ(e.target.value); setOpen(true); setActive(-1); }} onFocus={() => setOpen(true)} onKeyDown={onKey} />
+      onChange={(e) => { setQ(e.target.value); setOpen(true); setActive(-1); }} onFocus={() => { setOpen(true); load(); }} onKeyDown={onKey} />
     {q && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => { setQ(""); setActive(-1); }}><Icon name="close" size={15} /></button>}
     <button type="submit">Search</button>
     {showPanel && <div className="search-panel" id="search-results" role="listbox">

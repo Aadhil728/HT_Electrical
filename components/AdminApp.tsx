@@ -28,7 +28,7 @@ import CheckCircleRounded from "@mui/icons-material/CheckCircleRounded";
 import CloseRounded from "@mui/icons-material/CloseRounded";
 import MenuRounded from "@mui/icons-material/MenuRounded";
 import type { Order, Product, StockStatus } from "@/lib/types";
-import { categories, initialProducts } from "@/lib/products";
+import { categories } from "@/lib/products";
 import { openInvoice } from "@/lib/invoice";
 import ProductEditor, { stockLabel } from "./admin/ProductEditor";
 
@@ -54,6 +54,11 @@ const theme = createTheme({
   },
 });
 
+function slugId(p: Product) {
+  const base = `${p.name}-${p.code}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 60);
+  return `${base || "product"}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 const nav = [["Overview", DashboardRounded], ["Products", Inventory2Rounded], ["Orders", ReceiptLongRounded], ["Settings", SettingsRounded]] as const;
 type Section = (typeof nav)[number][0];
 
@@ -76,7 +81,9 @@ function Thumb({ src, size = 44 }: { src: string; size?: number }) {
 
 export default function AdminApp({ logoutAction }: { logoutAction: () => Promise<void> }) {
   const compact = useMediaQuery(theme.breakpoints.down("md"));
-  const [products, setProducts] = useState<Product[]>(initialProducts);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [orders, setOrders] = useState<Order[]>([]);
   const [section, setSection] = useState<Section>("Overview");
   const [navOpen, setNavOpen] = useState(false);
@@ -103,50 +110,66 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
   const [selected, setSelected] = useState<string[]>([]);
   const [bulkAnchor, setBulkAnchor] = useState<HTMLElement | null>(null);
 
-  useEffect(() => {
-    const sp = localStorage.getItem("ht-products");
-    const so = localStorage.getItem("ht-orders");
-    const t = window.setTimeout(() => { if (sp) setProducts(JSON.parse(sp)); if (so) setOrders(JSON.parse(so)); }, 0);
-    return () => window.clearTimeout(t);
-  }, []);
+  async function api<T = unknown>(path: string, method: string, body?: unknown): Promise<T> {
+    const res = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
+    if (res.status === 401) { window.location.href = "/admin/login"; throw new Error("Please sign in again."); }
+    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
+    return data;
+  }
+  const fail = (e: unknown) => setNotice(e instanceof Error ? e.message : "Something went wrong.");
 
-  function persist(next: Product[]) { setProducts(next); localStorage.setItem("ht-products", JSON.stringify(next)); }
+  async function loadData() {
+    try {
+      const d = await api<{ products: Product[]; orders: Order[] }>("/admin/api/data", "GET");
+      setProducts(d.products); setOrders(d.orders); setLoadError("");
+    } catch (e) { setLoadError(e instanceof Error ? e.message : "Could not load data."); } finally { setLoading(false); }
+  }
+  useEffect(() => { const t = window.setTimeout(loadData, 0); return () => window.clearTimeout(t); }, []);
 
-  function saveProduct(p: Product) {
+  async function saveProduct(p: Product) {
     const exists = products.some((x) => x.id === p.id);
-    persist(exists ? products.map((x) => (x.id === p.id ? p : x)) : [{ ...p, id: crypto.randomUUID() }, ...products]);
-    setEditing(null);
-    setNotice(exists ? "Product updated" : "Product published to the website");
+    const product = exists ? p : { ...p, id: slugId(p) };
+    try {
+      const { product: saved } = await api<{ product: Product }>("/admin/api/products", "POST", product);
+      setProducts((list) => (exists ? list.map((x) => (x.id === saved.id ? saved : x)) : [saved, ...list]));
+      setEditing(null);
+      setNotice(exists ? "Product updated" : "Product published to the website");
+    } catch (e) { fail(e); }
   }
   function duplicate(p: Product) {
     setEditing({ ...p, id: "", code: `${p.code}-COPY`, name: `${p.name} (copy)` });
   }
-  function confirmDelete() {
+  async function confirmDelete() {
     if (!deleteIds) return;
-    persist(products.filter((p) => !deleteIds.includes(p.id)));
-    setSelected((s) => s.filter((id) => !deleteIds.includes(id)));
-    setNotice(`${deleteIds.length} product${deleteIds.length > 1 ? "s" : ""} deleted`);
+    const ids = deleteIds;
+    try {
+      await api("/admin/api/products", "DELETE", { ids });
+      setProducts((list) => list.filter((p) => !ids.includes(p.id)));
+      setSelected((sel) => sel.filter((id) => !ids.includes(id)));
+      setNotice(`${ids.length} product${ids.length > 1 ? "s" : ""} deleted`);
+    } catch (e) { fail(e); }
     setDeleteIds(null);
   }
-  function bulkStock(status: StockStatus) {
-    persist(products.map((p) => (selected.includes(p.id) ? { ...p, stockStatus: status } : p)));
-    setNotice(`${selected.length} product${selected.length > 1 ? "s" : ""} set to ${stockLabel[status].toLowerCase()}`);
+  async function bulkStock(status: StockStatus) {
+    const ids = selected;
     setBulkAnchor(null);
+    try {
+      await api("/admin/api/products", "PATCH", { ids, stockStatus: status });
+      setProducts((list) => list.map((p) => (ids.includes(p.id) ? { ...p, stockStatus: status } : p)));
+      setNotice(`${ids.length} product${ids.length > 1 ? "s" : ""} set to ${stockLabel[status].toLowerCase()}`);
+    } catch (e) { fail(e); }
   }
   function printInvoice(o: Order) {
     if (!openInvoice(o)) setNotice("Allow pop-ups for this site to open the invoice.");
   }
-  function setOrderStatus(id: string, status: Order["status"], reason?: string) {
-    const at = new Date().toISOString();
-    const next = orders.map((o) => {
-      if (o.id !== id || o.status === status) return o;
-      const history = [...(o.history ?? [{ status: o.status, at: o.createdAt }]), { status, at, ...(reason ? { note: reason } : {}) }];
-      return status === "cancelled" ? { ...o, status, history, cancelledAt: at, cancelReason: reason || undefined } : { ...o, status, history, cancelledAt: undefined, cancelReason: undefined };
-    });
-    setOrders(next);
-    localStorage.setItem("ht-orders", JSON.stringify(next));
-    setViewOrder((v) => (v && v.id === id ? next.find((o) => o.id === id) ?? v : v));
-    setNotice(status === "cancelled" ? "Order cancelled and kept in your records" : "Order status updated");
+  async function setOrderStatus(id: string, status: Order["status"], reason?: string) {
+    try {
+      const { order } = await api<{ order: Order }>(`/admin/api/orders/${encodeURIComponent(id)}`, "PATCH", { status, reason });
+      setOrders((list) => list.map((o) => (o.id === id ? order : o)));
+      setViewOrder((v) => (v && v.id === id ? order : v));
+      setNotice(status === "cancelled" ? "Order cancelled and kept in your records" : "Order status updated");
+    } catch (e) { fail(e); }
   }
   // Cancelling asks for confirmation and an optional reason; everything else changes at once.
   function changeStatus(o: Order, status: Order["status"]) {
@@ -233,6 +256,8 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
         </Box>
 
         <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1920, mx: "auto" }}>
+          {loading && <Typography sx={{ color: "text.secondary", fontSize: 13, mb: 2 }}>Loading your store data…</Typography>}
+          {loadError && <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={() => { setLoading(true); loadData(); }}>Retry</Button>}>{loadError}</Alert>}
           {/* ---------- Overview ---------- */}
           {section === "Overview" && <Stack spacing={3}>
             <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2,1fr)", lg: "repeat(4,1fr)" }, gap: 2 }}>

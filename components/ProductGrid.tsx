@@ -8,17 +8,7 @@ import ProductCard from "./ProductCard";
 export default function ProductGrid({ products, title, query = "", liveCatalogue = false }: { products: Product[]; title?: string; query?: string; liveCatalogue?: boolean }) {
   const [sort, setSort] = useState("featured");
   const [notice, setNotice] = useState("");
-  const [sourceProducts, setSourceProducts] = useState(products);
-  useEffect(() => {
-    if (!liveCatalogue) return;
-    const saved = localStorage.getItem("ht-products");
-    if (!saved) return;
-    const timer = window.setTimeout(() => {
-      const catalogue = JSON.parse(saved) as Product[];
-      setSourceProducts(title && title !== "Shop all products" && !title.startsWith("Search results") ? catalogue.filter((product) => product.category === title) : catalogue);
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [liveCatalogue, title]);
+  const sourceProducts = products;
   const visible = useMemo(() => {
     const filtered = sourceProducts.filter((product) => `${product.name} ${product.category} ${product.code}`.toLowerCase().includes(query.toLowerCase()));
     return [...filtered].sort((a, b) => sort === "low" ? (a.price ?? Infinity) - (b.price ?? Infinity) : sort === "high" ? (b.price ?? 0) - (a.price ?? 0) : Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
