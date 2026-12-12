@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
-  Alert, Avatar, Box, Button, Checkbox, Chip, CssBaseline, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle,
+  Alert, Avatar, Tab, Tabs, Box, Button, Checkbox, Chip, CssBaseline, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle,
   Divider, Drawer, Fab, FormControl, IconButton, InputAdornment, InputLabel, Menu, MenuItem, Paper, Select, Snackbar, Stack,
   Table, TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow, TableSortLabel, TextField, ThemeProvider,
   Tooltip, Typography, createTheme, useMediaQuery
@@ -84,6 +84,14 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
   const [notice, setNotice] = useState("");
   const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
   const [viewOrder, setViewOrder] = useState<Order | null>(null);
+  const [orderTab, setOrderTab] = useState<"all" | "active" | "delivered" | "cancelled">("all");
+  const [oQuery, setOQuery] = useState("");
+  const [oStatus, setOStatus] = useState("all");
+  const [oSort, setOSort] = useState<{ key: "createdAt" | "id" | "name" | "subtotal"; dir: "asc" | "desc" }>({ key: "createdAt", dir: "desc" });
+  const [oPage, setOPage] = useState(0);
+  const [oRows, setORows] = useState(10);
+  const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
 
   // product list state
   const [query, setQuery] = useState("");
@@ -128,13 +136,39 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
   function printInvoice(o: Order) {
     if (!openInvoice(o)) setNotice("Allow pop-ups for this site to open the invoice.");
   }
-  function setOrderStatus(id: string, status: Order["status"]) {
-    const next = orders.map((o) => (o.id === id ? { ...o, status } : o));
+  function setOrderStatus(id: string, status: Order["status"], reason?: string) {
+    const at = new Date().toISOString();
+    const next = orders.map((o) => {
+      if (o.id !== id || o.status === status) return o;
+      const history = [...(o.history ?? [{ status: o.status, at: o.createdAt }]), { status, at, ...(reason ? { note: reason } : {}) }];
+      return status === "cancelled" ? { ...o, status, history, cancelledAt: at, cancelReason: reason || undefined } : { ...o, status, history, cancelledAt: undefined, cancelReason: undefined };
+    });
     setOrders(next);
     localStorage.setItem("ht-orders", JSON.stringify(next));
-    setViewOrder((v) => (v && v.id === id ? { ...v, status } : v));
-    setNotice("Order status updated");
+    setViewOrder((v) => (v && v.id === id ? next.find((o) => o.id === id) ?? v : v));
+    setNotice(status === "cancelled" ? "Order cancelled and kept in your records" : "Order status updated");
   }
+  // Cancelling asks for confirmation and an optional reason; everything else changes at once.
+  function changeStatus(o: Order, status: Order["status"]) {
+    if (status === "cancelled") { setCancelReason(""); setCancelTarget(o); return; }
+    setOrderStatus(o.id, status);
+  }
+  function confirmCancel() {
+    if (!cancelTarget) return;
+    setOrderStatus(cancelTarget.id, "cancelled", cancelReason.trim());
+    setCancelTarget(null);
+  }
+  const orderCounts = { all: orders.length, active: orders.filter((o) => o.status !== "delivered" && o.status !== "cancelled").length, delivered: orders.filter((o) => o.status === "delivered").length, cancelled: orders.filter((o) => o.status === "cancelled").length };
+  const shownOrders = useMemo(() => {
+    const q = oQuery.trim().toLowerCase();
+    const list = orders.filter((o) => (orderTab === "all" || (orderTab === "active" ? o.status !== "delivered" && o.status !== "cancelled" : o.status === orderTab))
+      && (oStatus === "all" || o.status === oStatus)
+      && (!q || `${o.id} ${o.name} ${o.phone} ${o.district} ${o.lines.map((l) => l.product.name).join(" ")}`.toLowerCase().includes(q)));
+    const dir = oSort.dir === "asc" ? 1 : -1;
+    return [...list].sort((x, y) => (oSort.key === "subtotal" ? x.subtotal - y.subtotal : String(x[oSort.key]).localeCompare(String(y[oSort.key]))) * dir);
+  }, [orders, orderTab, oStatus, oQuery, oSort]);
+  const pagedOrders = shownOrders.slice(oPage * oRows, oPage * oRows + oRows);
+  const toggleOSort = (key: typeof oSort.key) => { setOSort((p) => ({ key, dir: p.key === key && p.dir === "asc" ? "desc" : key === "createdAt" || key === "subtotal" ? "desc" : "asc" })); setOPage(0); };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -198,7 +232,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
           {section === "Products" && !compact && <Button variant="contained" startIcon={<AddRounded />} onClick={() => setEditing({ ...blankProduct })}>Add product</Button>}
         </Box>
 
-        <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1360, mx: "auto" }}>
+        <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1920, mx: "auto" }}>
           {/* ---------- Overview ---------- */}
           {section === "Overview" && <Stack spacing={3}>
             <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2,1fr)", lg: "repeat(4,1fr)" }, gap: 2 }}>
@@ -253,7 +287,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
               <Menu anchorEl={bulkAnchor} open={Boolean(bulkAnchor)} onClose={() => setBulkAnchor(null)}>{Object.entries(stockLabel).map(([v, l]) => <MenuItem key={v} onClick={() => bulkStock(v as StockStatus)}>{l}</MenuItem>)}</Menu>
             </Stack>}
 
-            <TableContainer sx={{ maxHeight: "calc(100dvh - 300px)", minHeight: 240 }}>
+            <TableContainer sx={{ minHeight: 240 }}>
               <Table stickyHeader size="small" aria-label="Products">
                 <TableHead><TableRow>
                   <TableCell padding="checkbox" sx={{ pl: 1 }}><Checkbox size="small" checked={allOnPage} indeterminate={!allOnPage && pageRows.some((p) => selected.includes(p.id))} onChange={(e) => setSelected((s) => e.target.checked ? [...new Set([...s, ...pageRows.map((p) => p.id)])] : s.filter((id) => !pageRows.some((p) => p.id === id)))} slotProps={{ input: { "aria-label": "Select all on this page" } }} /></TableCell>
@@ -288,22 +322,33 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
 
           {/* ---------- Orders ---------- */}
           {section === "Orders" && <Card>
+            <Tabs value={orderTab} onChange={(_, v) => { setOrderTab(v); setOPage(0); }} variant="scrollable" scrollButtons={false} sx={{ px: 1, borderBottom: `1px solid ${LINE}`, minHeight: 44, "& .MuiTab-root": { minHeight: 44, textTransform: "none", fontSize: 13, fontWeight: 600 } }}>
+              {([["all", "All orders"], ["active", "Open"], ["delivered", "Delivered"], ["cancelled", "Cancelled"]] as const).map(([k, l]) => <Tab key={k} value={k} label={<Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}><span>{l}</span><Box component="span" sx={{ px: 0.75, borderRadius: 8, fontSize: 11, fontWeight: 700, bgcolor: k === "cancelled" && orderCounts.cancelled ? "#fdecee" : "#eef0f2", color: k === "cancelled" && orderCounts.cancelled ? RED : "#4a5157" }}>{orderCounts[k]}</Box></Stack>} />)}
+            </Tabs>
+            <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} sx={{ p: 2, alignItems: { md: "center" } }}>
+              <TextField value={oQuery} onChange={(e) => { setOQuery(e.target.value); setOPage(0); }} placeholder="Search by order no., customer, phone, district or product" sx={{ flex: 1, minWidth: 200 }}
+                slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchRounded sx={{ color: "#8a9298" }} /></InputAdornment>, endAdornment: oQuery ? <IconButton size="small" aria-label="Clear search" onClick={() => { setOQuery(""); setOPage(0); }}><CloseRounded fontSize="small" /></IconButton> : undefined } }} />
+              <FormControl sx={{ minWidth: 170 }}><InputLabel>Status</InputLabel><Select label="Status" value={oStatus} onChange={(e) => { setOStatus(e.target.value); setOPage(0); }}><MenuItem value="all">All statuses</MenuItem>{orderStatuses.map((st) => <MenuItem key={st} value={st}>{cap(st)}</MenuItem>)}</Select></FormControl>
+              {(oQuery || oStatus !== "all") && <Button color="inherit" onClick={() => { setOQuery(""); setOStatus("all"); setOPage(0); }}>Clear</Button>}
+            </Stack>
             <TableContainer>
               <Table size="small" aria-label="Orders">
-                <TableHead><TableRow><TableCell>Order</TableCell><TableCell>Customer</TableCell>{!compact && <TableCell>Date</TableCell>}<TableCell align="right">Total</TableCell><TableCell>Status</TableCell><TableCell align="right">Details</TableCell></TableRow></TableHead>
+                <TableHead><TableRow><TableCell sortDirection={oSort.key === "id" ? oSort.dir : false}><TableSortLabel active={oSort.key === "id"} direction={oSort.dir} onClick={() => toggleOSort("id")}>Order</TableSortLabel></TableCell><TableCell sortDirection={oSort.key === "name" ? oSort.dir : false}><TableSortLabel active={oSort.key === "name"} direction={oSort.dir} onClick={() => toggleOSort("name")}>Customer</TableSortLabel></TableCell>{!compact && <TableCell sortDirection={oSort.key === "createdAt" ? oSort.dir : false}><TableSortLabel active={oSort.key === "createdAt"} direction={oSort.dir} onClick={() => toggleOSort("createdAt")}>Date</TableSortLabel></TableCell>}{!compact && <TableCell>Items</TableCell>}<TableCell align="right" sortDirection={oSort.key === "subtotal" ? oSort.dir : false}><TableSortLabel active={oSort.key === "subtotal"} direction={oSort.dir} onClick={() => toggleOSort("subtotal")}>Total</TableSortLabel></TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {orders.map((o) => <TableRow key={o.id} hover sx={{ "&:last-child td": { border: 0 } }}>
+                  {pagedOrders.map((o) => <TableRow key={o.id} hover sx={{ "&:last-child td": { border: 0 }, ...(o.status === "cancelled" ? { bgcolor: "#fafafa", "& td": { color: "#8a9298" } } : {}) }}>
                     <TableCell sx={{ fontWeight: 700 }}>{o.id}</TableCell>
                     <TableCell><Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>{o.name}</Typography><Typography sx={{ fontSize: 12, color: "text.secondary" }}>{o.phone}</Typography></TableCell>
                     {!compact && <TableCell sx={{ color: "text.secondary" }}>{new Date(o.createdAt).toLocaleString("en-LK", { dateStyle: "medium", timeStyle: "short" })}</TableCell>}
-                    <TableCell align="right" sx={{ fontWeight: 700 }}>{lkr(o.subtotal)}</TableCell>
-                    <TableCell><Select size="small" value={o.status} onChange={(e) => setOrderStatus(o.id, e.target.value as Order["status"])} sx={{ minWidth: 130, fontSize: 13 }} aria-label="Order status">{orderStatuses.map((s) => <MenuItem key={s} value={s}>{cap(s)}</MenuItem>)}</Select></TableCell>
+                    {!compact && <TableCell sx={{ color: "text.secondary", maxWidth: 260 }}><Typography noWrap sx={{ fontSize: 13 }}>{o.lines.reduce((n, l) => n + l.quantity, 0)} item{o.lines.reduce((n, l) => n + l.quantity, 0) === 1 ? "" : "s"} · {o.lines.map((l) => l.product.name).join(", ")}</Typography></TableCell>}
+                    <TableCell align="right" sx={{ fontWeight: 700, textDecoration: o.status === "cancelled" ? "line-through" : "none" }}>{lkr(o.subtotal)}</TableCell>
+                    <TableCell><Select size="small" value={o.status} onChange={(e) => changeStatus(o, e.target.value as Order["status"])} sx={{ minWidth: 130, fontSize: 13, ...(o.status === "cancelled" ? { color: RED, bgcolor: "#fdecee", fontWeight: 700 } : o.status === "delivered" ? { color: "#1f7a46", bgcolor: "#e4f5ea", fontWeight: 700 } : {}) }} aria-label="Order status">{orderStatuses.map((s) => <MenuItem key={s} value={s}>{cap(s)}</MenuItem>)}</Select></TableCell>
                     <TableCell align="right" sx={{ whiteSpace: "nowrap" }}><Button size="small" onClick={() => setViewOrder(o)}>View</Button><Button size="small" startIcon={<PrintRounded sx={{ fontSize: 16 }} />} onClick={() => printInvoice(o)}>Invoice</Button></TableCell>
                   </TableRow>)}
-                  {!orders.length && <TableRow><TableCell colSpan={6} sx={{ border: 0 }}><Box sx={{ py: 8, textAlign: "center" }}><ReceiptLongRounded sx={{ fontSize: 48, color: "#b9bfc4" }} /><Typography sx={{ fontWeight: 700, mt: 1 }}>No orders yet</Typography><Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>Website orders appear here before the customer opens WhatsApp.</Typography></Box></TableCell></TableRow>}
+                  {!shownOrders.length && <TableRow><TableCell colSpan={7} sx={{ border: 0 }}><Box sx={{ py: 8, textAlign: "center" }}><ReceiptLongRounded sx={{ fontSize: 48, color: "#b9bfc4" }} /><Typography sx={{ fontWeight: 700, mt: 1 }}>{orders.length ? "No orders in this view" : "No orders yet"}</Typography><Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>Website orders appear here before the customer opens WhatsApp.</Typography></Box></TableCell></TableRow>}
                 </TableBody>
               </Table>
             </TableContainer>
+            <TablePagination component="div" count={shownOrders.length} page={oPage} onPageChange={(_, v) => setOPage(v)} rowsPerPage={oRows} onRowsPerPageChange={(e) => { setORows(Number(e.target.value)); setOPage(0); }} rowsPerPageOptions={[10, 25, 50]} labelRowsPerPage="Rows" />
           </Card>}
 
           {/* ---------- Settings ---------- */}
@@ -330,15 +375,27 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
         <DialogActions sx={{ p: 2 }}><Button color="inherit" onClick={() => setDeleteIds(null)}>Cancel</Button><Button color="error" variant="contained" onClick={confirmDelete}>Delete</Button></DialogActions>
       </Dialog>
 
+      <Dialog open={Boolean(cancelTarget)} onClose={() => setCancelTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 800 }}>Cancel order {cancelTarget?.id}?</DialogTitle>
+        <DialogContent>
+          <DialogContentText sx={{ mb: 2 }}>The order stays in your records under “Cancelled”, with the date and reason. You can reopen it later by changing its status.</DialogContentText>
+          <TextField autoFocus fullWidth size="small" label="Reason (optional)" placeholder="e.g. Customer changed mind, item out of stock" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}><Button color="inherit" onClick={() => setCancelTarget(null)}>Keep order</Button><Button color="error" variant="contained" onClick={confirmCancel}>Cancel order</Button></DialogActions>
+      </Dialog>
+
       <Dialog open={Boolean(viewOrder)} onClose={() => setViewOrder(null)} maxWidth="sm" fullWidth>
         {viewOrder && <>
           <DialogTitle sx={{ fontWeight: 800 }}>Order {viewOrder.id}</DialogTitle>
           <DialogContent dividers>
+            {viewOrder.status === "cancelled" && <Alert severity="error" sx={{ mb: 2 }}><b>Cancelled</b>{viewOrder.cancelledAt ? ` on ${new Date(viewOrder.cancelledAt).toLocaleString("en-LK", { dateStyle: "medium", timeStyle: "short" })}` : ""}{viewOrder.cancelReason ? ` — ${viewOrder.cancelReason}` : ""}. This order is kept in your records.</Alert>}
             <Stack spacing={0.5} sx={{ mb: 2 }}><Typography sx={{ fontWeight: 700 }}>{viewOrder.name} · {viewOrder.phone}</Typography><Typography sx={{ fontSize: 13, color: "text.secondary" }}>{cap(viewOrder.deliveryMethod)} · {viewOrder.district}{viewOrder.address ? ` · ${viewOrder.address}` : ""}</Typography>{viewOrder.notes && <Typography sx={{ fontSize: 13 }}>Note: {viewOrder.notes}</Typography>}</Stack>
             {viewOrder.lines.map((l) => <Stack key={l.product.id} direction="row" spacing={1.5} sx={{ alignItems: "center",  py: 1, borderTop: `1px solid ${LINE}` }}><Thumb src={l.product.image} size={40} /><Typography sx={{ flex: 1, fontSize: 13.5 }}>{l.product.name} × {l.quantity}</Typography><Typography sx={{ fontWeight: 600, fontSize: 13 }}>{l.product.price ? lkr(l.product.price * l.quantity) : "—"}</Typography></Stack>)}
             <Stack direction="row" sx={{ pt: 1.5, borderTop: `1px solid ${LINE}` }}><Typography sx={{ flex: 1, fontWeight: 800 }}>Total</Typography><Typography sx={{ fontWeight: 800 }}>{lkr(viewOrder.subtotal)}</Typography></Stack>
+            <Typography sx={{ fontSize: 11, fontWeight: 800, letterSpacing: ".1em", color: "#8a9298", mt: 2, mb: 0.75 }}>STATUS HISTORY</Typography>
+            {(viewOrder.history ?? [{ status: "new" as const, at: viewOrder.createdAt }]).map((h, i) => <Stack key={i} direction="row" spacing={1} sx={{ py: 0.4, fontSize: 12.5 }}><Chip size="small" color={orderColor[h.status]} label={cap(h.status)} sx={{ height: 20, fontSize: 11, minWidth: 84 }} /><Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>{new Date(h.at).toLocaleString("en-LK", { dateStyle: "medium", timeStyle: "short" })}{h.note ? ` · ${h.note}` : ""}</Typography></Stack>)}
           </DialogContent>
-          <DialogActions sx={{ p: 2 }}><Select size="small" value={viewOrder.status} onChange={(e) => setOrderStatus(viewOrder.id, e.target.value as Order["status"])} sx={{ minWidth: 150, mr: "auto" }}>{orderStatuses.map((s) => <MenuItem key={s} value={s}>{cap(s)}</MenuItem>)}</Select><Button onClick={() => setViewOrder(null)}>Close</Button><Button variant="contained" startIcon={<PrintRounded />} onClick={() => printInvoice(viewOrder)}>Invoice / Print</Button></DialogActions>
+          <DialogActions sx={{ p: 2 }}><Select size="small" value={viewOrder.status} onChange={(e) => changeStatus(viewOrder, e.target.value as Order["status"])} sx={{ minWidth: 150, mr: "auto" }}>{orderStatuses.map((s) => <MenuItem key={s} value={s}>{cap(s)}</MenuItem>)}</Select><Button onClick={() => setViewOrder(null)}>Close</Button><Button variant="contained" startIcon={<PrintRounded />} onClick={() => printInvoice(viewOrder)}>Invoice / Print</Button></DialogActions>
         </>}
       </Dialog>
 

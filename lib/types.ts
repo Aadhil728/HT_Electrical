@@ -37,4 +37,7 @@ export type Order = CustomerDetails & {
   subtotal: number;
   status: "new" | "contacted" | "confirmed" | "preparing" | "dispatched" | "delivered" | "cancelled";
   createdAt: string;
+  cancelledAt?: string;
+  cancelReason?: string;
+  history?: { status: Order["status"]; at: string; note?: string }[];
 };
