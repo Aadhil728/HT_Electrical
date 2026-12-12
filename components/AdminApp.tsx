@@ -13,6 +13,7 @@ import AddRounded from "@mui/icons-material/AddRounded";
 import DashboardRounded from "@mui/icons-material/DashboardRounded";
 import Inventory2Rounded from "@mui/icons-material/Inventory2Rounded";
 import ReceiptLongRounded from "@mui/icons-material/ReceiptLongRounded";
+import PrintRounded from "@mui/icons-material/PrintRounded";
 import SettingsRounded from "@mui/icons-material/SettingsRounded";
 import SearchRounded from "@mui/icons-material/SearchRounded";
 import EditOutlined from "@mui/icons-material/EditOutlined";
@@ -28,6 +29,7 @@ import CloseRounded from "@mui/icons-material/CloseRounded";
 import MenuRounded from "@mui/icons-material/MenuRounded";
 import type { Order, Product, StockStatus } from "@/lib/types";
 import { categories, initialProducts } from "@/lib/products";
+import { openInvoice } from "@/lib/invoice";
 import ProductEditor, { stockLabel } from "./admin/ProductEditor";
 
 const RED = "#c91f2d";
@@ -123,6 +125,9 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
     setNotice(`${selected.length} product${selected.length > 1 ? "s" : ""} set to ${stockLabel[status].toLowerCase()}`);
     setBulkAnchor(null);
   }
+  function printInvoice(o: Order) {
+    if (!openInvoice(o)) setNotice("Allow pop-ups for this site to open the invoice.");
+  }
   function setOrderStatus(id: string, status: Order["status"]) {
     const next = orders.map((o) => (o.id === id ? { ...o, status } : o));
     setOrders(next);
@@ -163,7 +168,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
       {nav.map(([label, Icon]) => {
         const active = section === label;
         return <Button key={label} onClick={() => go(label)} startIcon={<Icon sx={{ fontSize: 20 }} />} aria-current={active ? "page" : undefined}
-          endIcon={label === "Orders" && newOrders.length ? <Chip size="small" label={newOrders.length} sx={{ bgcolor: RED, color: "#fff", height: 20, fontSize: 11 }} /> : undefined}
+          endIcon={label === "Orders" && newOrders.length ? <Box component="span" sx={{ bgcolor: RED, color: "#fff", minWidth: 16, height: 16, px: "4px", borderRadius: "8px", fontSize: "10px !important", fontWeight: 700, lineHeight: "16px", textAlign: "center", display: "inline-block" }}>{newOrders.length}</Box> : undefined}
           sx={{ justifyContent: "flex-start", px: 1.5, py: 1, color: active ? RED : "#4a5157", bgcolor: active ? "#fdecee" : "transparent", "&:hover": { bgcolor: active ? "#fbdfe2" : "#f4f6f7" }, "& .MuiButton-endIcon": { ml: "auto" } }}>{label}</Button>;
       })}
     </Stack>
@@ -293,7 +298,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
                     {!compact && <TableCell sx={{ color: "text.secondary" }}>{new Date(o.createdAt).toLocaleString("en-LK", { dateStyle: "medium", timeStyle: "short" })}</TableCell>}
                     <TableCell align="right" sx={{ fontWeight: 700 }}>{lkr(o.subtotal)}</TableCell>
                     <TableCell><Select size="small" value={o.status} onChange={(e) => setOrderStatus(o.id, e.target.value as Order["status"])} sx={{ minWidth: 130, fontSize: 13 }} aria-label="Order status">{orderStatuses.map((s) => <MenuItem key={s} value={s}>{cap(s)}</MenuItem>)}</Select></TableCell>
-                    <TableCell align="right"><Button size="small" onClick={() => setViewOrder(o)}>View</Button></TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: "nowrap" }}><Button size="small" onClick={() => setViewOrder(o)}>View</Button><Button size="small" startIcon={<PrintRounded sx={{ fontSize: 16 }} />} onClick={() => printInvoice(o)}>Invoice</Button></TableCell>
                   </TableRow>)}
                   {!orders.length && <TableRow><TableCell colSpan={6} sx={{ border: 0 }}><Box sx={{ py: 8, textAlign: "center" }}><ReceiptLongRounded sx={{ fontSize: 48, color: "#b9bfc4" }} /><Typography sx={{ fontWeight: 700, mt: 1 }}>No orders yet</Typography><Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>Website orders appear here before the customer opens WhatsApp.</Typography></Box></TableCell></TableRow>}
                 </TableBody>
@@ -333,7 +338,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
             {viewOrder.lines.map((l) => <Stack key={l.product.id} direction="row" spacing={1.5} sx={{ alignItems: "center",  py: 1, borderTop: `1px solid ${LINE}` }}><Thumb src={l.product.image} size={40} /><Typography sx={{ flex: 1, fontSize: 13.5 }}>{l.product.name} × {l.quantity}</Typography><Typography sx={{ fontWeight: 600, fontSize: 13 }}>{l.product.price ? lkr(l.product.price * l.quantity) : "—"}</Typography></Stack>)}
             <Stack direction="row" sx={{ pt: 1.5, borderTop: `1px solid ${LINE}` }}><Typography sx={{ flex: 1, fontWeight: 800 }}>Total</Typography><Typography sx={{ fontWeight: 800 }}>{lkr(viewOrder.subtotal)}</Typography></Stack>
           </DialogContent>
-          <DialogActions sx={{ p: 2 }}><Select size="small" value={viewOrder.status} onChange={(e) => setOrderStatus(viewOrder.id, e.target.value as Order["status"])} sx={{ minWidth: 150, mr: "auto" }}>{orderStatuses.map((s) => <MenuItem key={s} value={s}>{cap(s)}</MenuItem>)}</Select><Button onClick={() => setViewOrder(null)}>Close</Button></DialogActions>
+          <DialogActions sx={{ p: 2 }}><Select size="small" value={viewOrder.status} onChange={(e) => setOrderStatus(viewOrder.id, e.target.value as Order["status"])} sx={{ minWidth: 150, mr: "auto" }}>{orderStatuses.map((s) => <MenuItem key={s} value={s}>{cap(s)}</MenuItem>)}</Select><Button onClick={() => setViewOrder(null)}>Close</Button><Button variant="contained" startIcon={<PrintRounded />} onClick={() => printInvoice(viewOrder)}>Invoice / Print</Button></DialogActions>
         </>}
       </Dialog>
 
