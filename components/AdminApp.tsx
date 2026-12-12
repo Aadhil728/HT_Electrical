@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -122,10 +122,43 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
   async function loadData() {
     try {
       const d = await api<{ products: Product[]; orders: Order[] }>("/admin/api/data", "GET");
-      setProducts(d.products); setOrders(d.orders); setLoadError("");
+      setProducts(d.products); setOrders(d.orders); knownOrders.current = new Set(d.orders.map((o) => o.id)); setLoadError("");
     } catch (e) { setLoadError(e instanceof Error ? e.message : "Could not load data."); } finally { setLoading(false); }
   }
   useEffect(() => { const t = window.setTimeout(loadData, 0); return () => window.clearTimeout(t); }, []);
+
+  // Live orders: check for new orders every few seconds while this tab is open, and straight away when you return to it.
+  const knownOrders = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    let stopped = false;
+    async function poll() {
+      if (stopped || document.hidden) return;
+      try {
+        const res = await fetch("/admin/api/data?only=orders", { cache: "no-store" });
+        if (res.status === 401) { window.location.href = "/admin/login"; return; }
+        if (!res.ok) return;
+        const { orders: fresh } = (await res.json()) as { orders: Order[] };
+        const known = knownOrders.current;
+        const added = known ? fresh.filter((o) => !known.has(o.id)) : [];
+        knownOrders.current = new Set(fresh.map((o) => o.id));
+        setOrders(fresh);
+        setViewOrder((v) => (v ? fresh.find((o) => o.id === v.id) ?? v : v));
+        if (added.length) {
+          setNotice(added.length === 1 ? `New order ${added[0].id} from ${added[0].name}` : `${added.length} new orders received`);
+          try {
+            const ctx = new AudioContext(); const osc = ctx.createOscillator(); const gain = ctx.createGain();
+            osc.frequency.value = 880; gain.gain.setValueAtTime(0.0001, ctx.currentTime); gain.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + 0.02); gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.5);
+            osc.connect(gain).connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.5);
+          } catch { /* sound is optional */ }
+        }
+      } catch { /* try again on the next tick */ }
+    }
+    const timer = window.setInterval(poll, 8000);
+    const wake = () => { if (!document.hidden) poll(); };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus", wake);
+    return () => { stopped = true; window.clearInterval(timer); document.removeEventListener("visibilitychange", wake); window.removeEventListener("focus", wake); };
+  }, []);
 
   async function saveProduct(p: Product) {
     const exists = products.some((x) => x.id === p.id);
@@ -209,6 +242,10 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
 
   const lowStock = products.filter((p) => p.stockStatus === "low_stock" || p.stockStatus === "out_of_stock");
   const newOrders = orders.filter((o) => o.status === "new");
+  useEffect(() => {
+    const base = document.title.replace(/^\(\d+\) /, "");
+    document.title = newOrders.length ? `(${newOrders.length}) ${base}` : base;
+  }, [newOrders.length]);
   const kpis = [
     { label: "Products", value: products.length, sub: `${products.filter((p) => p.stockStatus === "in_stock").length} in stock`, icon: <Inventory2Rounded />, tone: "#c91f2d", bg: "#fdecee", go: "Products" as Section },
     { label: "New orders", value: newOrders.length, sub: `${orders.length} total`, icon: <ShoppingBagRounded />, tone: "#1565c0", bg: "#e7f0fb", go: "Orders" as Section },
