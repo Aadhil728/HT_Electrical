@@ -80,6 +80,11 @@ export default function ProductDetails({ product }: { product: Product }) {
       <p className="pd-help">Need help choosing? <a href="tel:+94769130318"><Icon name="phone" size={14} />Call 076 913 0318</a></p>
     </div>
 
+    <div className="pd-sticky" role="region" aria-label="Quick purchase">
+      <div><small>{variant ? variant.label : "Price"}</small><b>{price ? currency.format(price * qty) : "Ask for price"}</b></div>
+      <button className="primary-button" onClick={() => add(true)} disabled={out}><Icon name="cart" size={17} />{out ? "Out of stock" : price ? "Add to cart" : "Request price"}</button>
+    </div>
+
     <div className="pd-tabs">
       <div role="tablist">{([["description", "Description"], ["features", "Key features"], ["delivery", "Ordering & delivery"]] as const).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
       <div className="pd-panel" role="tabpanel">
