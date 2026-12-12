@@ -30,6 +30,7 @@ import MenuRounded from "@mui/icons-material/MenuRounded";
 import type { Order, Product, StockStatus } from "@/lib/types";
 import { categories } from "@/lib/products";
 import { openInvoice } from "@/lib/invoice";
+import Dashboard from "./admin/Dashboard";
 import ProductEditor, { stockLabel } from "./admin/ProductEditor";
 
 const RED = "#c91f2d";
@@ -246,12 +247,6 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
     const base = document.title.replace(/^\(\d+\) /, "");
     document.title = newOrders.length ? `(${newOrders.length}) ${base}` : base;
   }, [newOrders.length]);
-  const kpis = [
-    { label: "Products", value: products.length, sub: `${products.filter((p) => p.stockStatus === "in_stock").length} in stock`, icon: <Inventory2Rounded />, tone: "#c91f2d", bg: "#fdecee", go: "Products" as Section },
-    { label: "New orders", value: newOrders.length, sub: `${orders.length} total`, icon: <ShoppingBagRounded />, tone: "#1565c0", bg: "#e7f0fb", go: "Orders" as Section },
-    { label: "Needs restocking", value: lowStock.length, sub: "Low or out of stock", icon: <WarningAmberRounded />, tone: "#b26a00", bg: "#fff3dc", go: "Products" as Section },
-    { label: "Order value", value: lkr(orders.filter((o) => o.status !== "cancelled").reduce((s, o) => s + o.subtotal, 0)), sub: "Excluding cancelled", icon: <CheckCircleRounded />, tone: "#1f7a46", bg: "#e4f5ea", go: "Orders" as Section },
-  ];
 
   const go = (s: Section) => { setSection(s); setNavOpen(false); };
 
@@ -297,14 +292,7 @@ export default function AdminApp({ logoutAction }: { logoutAction: () => Promise
           {loadError && <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={() => { setLoading(true); loadData(); }}>Retry</Button>}>{loadError}</Alert>}
           {/* ---------- Overview ---------- */}
           {section === "Overview" && <Stack spacing={3}>
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2,1fr)", lg: "repeat(4,1fr)" }, gap: 2 }}>
-              {kpis.map((k) => <Card key={k.label} sx={{ p: 2.25, cursor: "pointer", transition: "box-shadow .15s", "&:hover": { boxShadow: "0 6px 20px rgba(31,46,53,.08)" } }}>
-                <Box onClick={() => go(k.go)} sx={{ display: "flex", gap: 1.75, alignItems: "center" }}>
-                  <Box sx={{ width: 44, height: 44, borderRadius: 2, display: "grid", placeItems: "center", bgcolor: k.bg, color: k.tone, flex: "none" }}>{k.icon}</Box>
-                  <Box sx={{ minWidth: 0 }}><Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>{k.label}</Typography><Typography sx={{ fontSize: 19, fontWeight: 700, lineHeight: 1.25 }} noWrap>{k.value}</Typography><Typography sx={{ fontSize: 12, color: "text.secondary" }}>{k.sub}</Typography></Box>
-                </Box>
-              </Card>)}
-            </Box>
+            <Dashboard orders={orders} products={products} go={(sec) => go(sec)} />
             <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1.5fr 1fr" }, gap: 2 }}>
               <Card>
                 <Stack direction="row" sx={{ alignItems: "center",  px: 2.5, py: 1.75 }}><Typography variant="h6" sx={{ flex: 1 }}>Recent orders</Typography><Button size="small" onClick={() => go("Orders")}>View all</Button></Stack>
